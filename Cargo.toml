@@ -1,15 +1,24 @@
-[package]
-name = "playstrike"
-version = "0.1.0"
-edition = "2024"
-description = "MediaStrike, a local media player in the Strike suite by PWDS"
-license = "MIT"
+[workspace]
+resolver = "2"
+members = [
+    "crates/mediastrike-core",
+    "src-tauri",
+]
 
-[dependencies]
-eframe = { version = "=0.30.0", default-features = false, features = ["default_fonts", "glow"] }
-gstreamer = "=0.23.7"
-gstreamer-app = "=0.23.5"
-gstreamer-video = "=0.23.6"
-image = { version = "=0.25.10", default-features = false, features = ["png"] }
-rfd = "=0.15.4"
-url = "=2.5.8"
+[workspace.package]
+version = "0.2.0"
+edition = "2024"
+license = "MIT"
+authors = ["Neil Gerbe <Gerbeneil@gmail.com>"]
+
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
+
+[profile.release]
+opt-level = "s"
+lto = "thin"
+codegen-units = 1
+strip = true

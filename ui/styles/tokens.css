@@ -1,0 +1,62 @@
+:root {
+  /* PWDS Strike 2026 Dark-Studio Color Tokens */
+  --ms-stage-void: #090b0f;
+  --ms-bg-base: #111318;
+  --ms-bg-panel: #181b22;
+  --ms-bg-elevated: #20242e;
+  --ms-bg-hover: #282e3b;
+  --ms-bg-active: #303746;
+
+  --ms-border: #252a36;
+  --ms-border-strong: #353c4d;
+
+  /* Official Strike Orange Accent & MediaStrike Geometric Cyan */
+  --ms-accent: #f97316;
+  --ms-accent-hover: #fb923c;
+  --ms-accent-pressed: #ea580c;
+  --ms-accent-soft: rgba(249, 115, 22, 0.14);
+  --ms-accent-border: rgba(249, 115, 22, 0.38);
+
+  --ms-cyan: #38c3e0;
+  --ms-cyan-soft: rgba(56, 195, 224, 0.16);
+  --ms-blue: #2c6bcd;
+
+  /* Accessible Contrast Text Hierarchy (WCAG AA/AAA on #111318 & #181b22) */
+  --ms-text-primary: #f4f6fa;
+  --ms-text-secondary: #9da6b8;
+  --ms-text-muted: #6e778a;
+
+  --ms-danger: #ef4444;
+  --ms-danger-bg: rgba(239, 68, 68, 0.14);
+  --ms-warning: #f59e0b;
+  --ms-success: #22c55e;
+
+  /* Typography */
+  --ms-font-sans: 'Segoe UI Variable Text', 'Inter', 'Segoe UI', system-ui, -apple-system, sans-serif;
+  --ms-font-display: 'Segoe UI Variable Display', 'Inter', 'Segoe UI', system-ui, sans-serif;
+  --ms-font-mono: 'Cascadia Mono', 'JetBrains Mono', 'Consolas', ui-monospace, monospace;
+
+  /* 4/8px Spacing & Radius Rhythm */
+  --ms-space-1: 4px;
+  --ms-space-2: 8px;
+  --ms-space-3: 12px;
+  --ms-space-4: 16px;
+  --ms-space-5: 20px;
+  --ms-space-6: 24px;
+
+  --ms-radius-sm: 6px;
+  --ms-radius-md: 8px;
+  --ms-radius-lg: 12px;
+  --ms-radius-pill: 999px;
+
+  /* Motion Tokens */
+  --ms-fast: 110ms cubic-bezier(0.2, 0, 0, 1);
+  --ms-medium: 180ms cubic-bezier(0.2, 0, 0, 1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --ms-fast: 0ms;
+    --ms-medium: 0ms;
+  }
+}

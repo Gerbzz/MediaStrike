@@ -1,0 +1,16 @@
+[package]
+name = "mediastrike-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Core queue, folder scanner, subtitle parser, launch args, and stream prober for MediaStrike"
+
+[features]
+default = []
+gstreamer = ["dep:gstreamer", "dep:gstreamer-app", "dep:gstreamer-video", "dep:url"]
+
+[dependencies]
+gstreamer = { version = "0.23.7", optional = true }
+gstreamer-app = { version = "0.23.5", optional = true }
+gstreamer-video = { version = "0.23.6", optional = true }
+url = { version = "2.5.8", optional = true }

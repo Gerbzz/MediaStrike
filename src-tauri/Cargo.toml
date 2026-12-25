@@ -1,0 +1,24 @@
+[package]
+name = "mediastrike"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "MediaStrike desktop media player in the PWDS Strike suite"
+
+[lib]
+name = "mediastrike_app_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[[bin]]
+name = "playstrike"
+path = "src/main.rs"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+mediastrike-core = { path = "../crates/mediastrike-core" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tauri = { version = "2", features = ["protocol-asset"] }
+tauri-plugin-dialog = "2"
