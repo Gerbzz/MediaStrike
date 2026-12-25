@@ -1,0 +1,232 @@
+name: Release Windows x64
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: mediastrike-release-windows-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_INCREMENTAL: '0'
+  CARGO_BUILD_JOBS: '2'
+  STRIKE_REQUIRE_ICON: '1'
+  TARGET: x86_64-pc-windows-msvc
+
+jobs:
+  release-windows:
+    name: Build & Package MediaStrike (windows-x64)
+    runs-on: windows-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: pwsh
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: 'npm'
+
+      - name: Install stable Rust toolchain (MSVC x64)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ env.TARGET }}
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: '. -> target'
+          key: windows-x64-release
+
+      - name: Install frontend dependencies, run unit tests, and build Vite bundle
+        run: |
+          npm ci
+          if ($LASTEXITCODE -ne 0) { throw "npm ci failed with exit code $LASTEXITCODE" }
+          npm test
+          if ($LASTEXITCODE -ne 0) { throw "npm test failed with exit code $LASTEXITCODE" }
+          npm run build
+          if ($LASTEXITCODE -ne 0) { throw "npm run build failed with exit code $LASTEXITCODE" }
+
+      - name: Run Rust core tests and branding verifier unit tests
+        run: |
+          cargo test --locked -p mediastrike-core
+          if ($LASTEXITCODE -ne 0) { throw "cargo test -p mediastrike-core failed with exit code $LASTEXITCODE" }
+          python tools/test_icon_resource_verifier.py
+          if ($LASTEXITCODE -ne 0) { throw "test_icon_resource_verifier.py failed with exit code $LASTEXITCODE" }
+
+      - name: Build Tauri 2 Windows x64 release executable
+        run: |
+          npx tauri build --no-bundle --target $env:TARGET -- --locked
+          if ($LASTEXITCODE -ne 0) { throw "npx tauri build failed with exit code $LASTEXITCODE" }
+
+      - name: Stage portable archive, verify PE & geometric icon, and generate build-manifest.json
+        run: |
+          $ErrorActionPreference = 'Stop'
+
+          $meta = Get-Content -LiteralPath 'strike-app.json' -Raw | ConvertFrom-Json
+          $pkg = Get-Content -LiteralPath 'package.json' -Raw | ConvertFrom-Json
+          $version = if ($env:GITHUB_REF -match '^refs/tags/v(.+)$') {
+            $Matches[1]
+          } else {
+            $pkg.version
+          }
+          if (-not $version) { throw 'Could not determine MediaStrike release version' }
+
+          $commit = (git rev-parse HEAD).Trim()
+          $exeSource = Join-Path 'target' "$($env:TARGET)\release\playstrike.exe"
+          if (-not (Test-Path -LiteralPath $exeSource)) {
+            throw "Expected compiled Tauri release binary not found at $exeSource"
+          }
+
+          $outDir = Join-Path 'artifact' 'release'
+          $stageDir = Join-Path 'artifact' 'stage-windows-x64'
+          Remove-Item -Recurse -Force $outDir, $stageDir -ErrorAction SilentlyContinue
+          New-Item -ItemType Directory -Force -Path $outDir, $stageDir | Out-Null
+
+          $binaryName = $meta.binary_name
+          $stagedExe = Join-Path $stageDir $binaryName
+          Copy-Item -LiteralPath $exeSource -Destination $stagedExe -Force
+
+          # Verify x86_64 Windows GUI PE header (Machine 0x8664, Subsystem 2).
+          $peBytes = [System.IO.File]::ReadAllBytes((Resolve-Path -LiteralPath $stagedExe).Path)
+          $peOffset = [BitConverter]::ToInt32($peBytes, 0x3C)
+          $machine = [BitConverter]::ToUInt16($peBytes, $peOffset + 4)
+          $subsystem = [BitConverter]::ToUInt16($peBytes, $peOffset + 0x5C)
+          if ($machine -ne 0x8664) {
+            throw ("$binaryName PE machine 0x{0:X4} != 0x8664 (x86_64)" -f $machine)
+          }
+          if ($subsystem -ne 2) {
+            throw "$binaryName PE subsystem $subsystem != 2 (Windows GUI)"
+          }
+          Write-Output "Verified $binaryName PE header: x86_64 Windows GUI (subsystem $subsystem)"
+
+          # Verify embedded 7-size geometric icon resource table and preserved provenance art.
+          python tools/verify_geometric_identity.py `
+            --svg assets/branding/MediaStrike-geometric.svg `
+            --png assets/branding/MediaStrike-geometric.png `
+            --ico assets/branding/MediaStrike-geometric.ico `
+            --original assets/branding/playstrike-lyrebird-icon.png `
+            --original-sha256 e70d389da59b738fe0d1fa55b133c2942485f88ae9d70eb339e3b4163a1d502a `
+            --exe $stagedExe
+          if ($LASTEXITCODE -ne 0) {
+            throw 'Embedded Windows geometric icon verification failed'
+          }
+
+          foreach ($doc in @('strike-app.json', 'LICENSE', 'ATTRIBUTION.md', 'PROJECT.md', 'README.md')) {
+            if (-not (Test-Path -LiteralPath $doc)) {
+              throw "Missing required release metadata document: $doc"
+            }
+            Copy-Item -LiteralPath $doc -Destination (Join-Path $stageDir $doc) -Force
+          }
+
+          $checksums = [ordered]@{}
+          $files = @()
+          Get-ChildItem -LiteralPath $stageDir -File | Sort-Object Name | ForEach-Object {
+            $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $_.FullName).Hash.ToLowerInvariant()
+            $checksums[$_.Name] = $hash
+            $files += [ordered]@{
+              path       = $_.Name
+              sha256     = $hash
+              size_bytes = $_.Length
+            }
+          }
+
+          $exeHash = $checksums[$binaryName]
+          $exeSize = (Get-Item -LiteralPath $stagedExe).Length
+          $archiveName = 'MediaStrike-windows-x64.zip'
+          $builtAtUtc = (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
+
+          $manifest = [ordered]@{
+            id          = $meta.id
+            name        = $meta.name
+            repo        = $meta.repo
+            version     = $version
+            commit      = $commit
+            platform    = 'windows-x64'
+            target      = $env:TARGET
+            binary_name = $binaryName
+            sha256      = $exeHash
+            size_bytes  = $exeSize
+            archive     = $archiveName
+            built_at    = $builtAtUtc
+            checksums   = $checksums
+            files       = $files
+          }
+
+          $utf8NoBom = [System.Text.UTF8Encoding]::new($false)
+          $stageManifestPath = Join-Path $stageDir 'build-manifest.json'
+          [System.IO.File]::WriteAllText(
+            $stageManifestPath,
+            ($manifest | ConvertTo-Json -Depth 6) + "`n",
+            $utf8NoBom
+          )
+
+          $zipPath = Join-Path $outDir $archiveName
+          Compress-Archive -Path (Join-Path $stageDir '*') -DestinationPath $zipPath -CompressionLevel Optimal -Force
+          $zipHash = (Get-FileHash -Algorithm SHA256 -LiteralPath $zipPath).Hash.ToLowerInvariant()
+          $zipSize = (Get-Item -LiteralPath $zipPath).Length
+
+          $manifest['archive_sha256'] = $zipHash
+          $manifest['archive_size_bytes'] = $zipSize
+
+          $outManifestPath = Join-Path $outDir 'build-manifest.json'
+          [System.IO.File]::WriteAllText(
+            $outManifestPath,
+            ($manifest | ConvertTo-Json -Depth 6) + "`n",
+            $utf8NoBom
+          )
+
+          $sumsLines = @(
+            "$zipHash  $archiveName"
+            "$exeHash  $binaryName"
+          )
+          [System.IO.File]::WriteAllText(
+            (Join-Path $outDir 'SHA256SUMS.txt'),
+            ($sumsLines -join "`n") + "`n",
+            $utf8NoBom
+          )
+
+          # Verify portable archive root structure.
+          $verifyDir = Join-Path 'artifact' 'zip-verify'
+          Remove-Item -Recurse -Force $verifyDir -ErrorAction SilentlyContinue
+          Expand-Archive -LiteralPath $zipPath -DestinationPath $verifyDir -Force
+          foreach ($req in @($binaryName, 'strike-app.json', 'build-manifest.json', 'LICENSE', 'ATTRIBUTION.md', 'PROJECT.md', 'README.md')) {
+            if (-not (Test-Path -LiteralPath (Join-Path $verifyDir $req))) {
+              throw "Portable archive missing required root file: $req"
+            }
+          }
+          Remove-Item -Recurse -Force $verifyDir, $stageDir -ErrorAction SilentlyContinue
+          Get-ChildItem -LiteralPath $outDir | Select-Object Name, Length | Format-Table -AutoSize
+
+      - name: Upload Windows x64 workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: MediaStrike-windows-x64
+          path: |
+            artifact/release/MediaStrike-windows-x64.zip
+            artifact/release/build-manifest.json
+            artifact/release/SHA256SUMS.txt
+          if-no-files-found: error
+
+      - name: Publish GitHub Release on v* tags
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: |
+            artifact/release/MediaStrike-windows-x64.zip
+            artifact/release/build-manifest.json
+            artifact/release/SHA256SUMS.txt

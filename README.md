@@ -20,7 +20,7 @@
 - **Studio Frontend (`ui/`):** React 19 + TypeScript dark-studio workspace (`#111318` / `#181b22` surfaces with `#f97316` Strike orange accent), drag-resizable **Browser**, **Stream Inspector**, and **Session Queue** panels, full-width precision scrubbing timeline with hover timecode preview, **A–B loop** brackets, **timecode bookmarks**, frame-step (`.`), playback speed presets (`0.5×`–`2.0×`), `.srt` / `.vtt` caption overlay with sync offset (`±0.1s`), audio spectrum stage, Focus theater view (`F11`), and full keyboard shortcut modal (`?`).
 - **Pure-Rust Core (`crates/mediastrike-core/`):** Edition 2024 Rust library providing the 1,000-item `MediaQueue` (`RepeatMode` Off / All / One, reorder & remove), bounded local folder scanner (`scan_media_folder`), canonical path identity matching, pure-Rust `.srt` / `.vtt` subtitle parser & WebVTT converter, `ffprobe` stream metadata prober, CLI launch argument parser, and an optional `--features gstreamer` `playbin3` backend preserved for GStreamer workflows.
 
-[How to run](#run-from-source) · [Attribution](ATTRIBUTION.md) · [Verification](VERIFY.md) · [Original artwork](assets/branding)
+[How to run](#run-from-source) · [Project guide](PROJECT.md) · [Attribution](ATTRIBUTION.md) · [Verification](VERIFY.md) · [Original artwork](assets/branding)
 
 ## Studio Features
 
@@ -43,16 +43,15 @@ npx.cmd tauri dev
 To build a release Windows desktop bundle:
 
 ```powershell
-$env:CARGO_TARGET_DIR = 'C:\Dev\cargo-target\suite\MediaStrike'
 npx.cmd tauri build
 ```
 
-Launch arguments remain supported on the `playstrike` desktop binary:
+Launch arguments remain supported on the packaged `MediaStrike.exe` release executable (and the `playstrike.exe` Cargo binary target):
 
 ```powershell
-playstrike.exe path\to\first.mp4 path\to\second.mp4
-playstrike.exe path\to\clip.mp4 --subtitle path\to\captions.srt
-playstrike.exe path\to\clip.mp4 --focus-view
+MediaStrike.exe path\to\first.mp4 path\to\second.mp4
+MediaStrike.exe path\to\clip.mp4 --subtitle path\to\captions.srt
+MediaStrike.exe path\to\clip.mp4 --focus-view
 ```
 
 ## PWDS brand artwork

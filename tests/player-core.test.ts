@@ -1,16 +1,24 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import {
   MAX_QUEUE_ITEMS,
   SessionQueue,
   abLoopWrapTarget,
   activeCuesAt,
+  extractExtension,
+  fileLabel,
+  formatBytes,
   formatTime,
   formatTimePrecise,
   isAudioOnlyFilename,
   isMediaFilename,
+  isSubtitleFilename,
   nextSpeed,
   parseSubtitleContent,
+  repeatModeLabel,
   shouldSuppressPlayerShortcuts,
   srtToWebVtt,
   updateAbLoopA,
@@ -171,5 +179,73 @@ describe('Playback speed presets, A-B loop, media extensions, and shortcut focus
     assert.equal(shouldSuppressPlayerShortcuts('TEXTAREA', false), true);
     assert.equal(shouldSuppressPlayerShortcuts('DIV', false), false);
     assert.equal(shouldSuppressPlayerShortcuts('DIV', true), true);
+
+    assert.equal(extractExtension('C:\\Clips\\highlight.MKV'), 'mkv');
+    assert.equal(fileLabel('C:\\Clips\\highlight.MKV'), 'highlight.MKV');
+    assert.equal(isSubtitleFilename('captions.vtt'), true);
+    assert.equal(isSubtitleFilename('clip.mp4'), false);
+    assert.equal(repeatModeLabel('all'), 'Repeat all');
+    assert.equal(formatBytes(1536), '1.5 KB');
+  });
+});
+
+function hexLuminance(hex: string): number {
+  const clean = hex.replace('#', '');
+  const channels = [0, 2, 4].map((offset) => {
+    const srgb = parseInt(clean.slice(offset, offset + 2), 16) / 255;
+    return srgb <= 0.03928 ? srgb / 12.92 : ((srgb + 0.055) / 1.055) ** 2.4;
+  });
+  return 0.2126 * channels[0] + 0.7152 * channels[1] + 0.0722 * channels[2];
+}
+
+function contrastRatio(fgHex: string, bgHex: string): number {
+  const l1 = hexLuminance(fgHex);
+  const l2 = hexLuminance(bgHex);
+  return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+}
+
+describe('PWDS Dark-Studio WCAG AA contrast & strike-app.json launcher contract', () => {
+  const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+
+  it('enforces WCAG AA contrast (>= 4.5:1) across Dark-Studio tokens', () => {
+    const css = fs.readFileSync(path.join(repoRoot, 'ui/styles/tokens.css'), 'utf8');
+    const token = (name: string): string => {
+      const m = css.match(new RegExp(`${name}:\\s*(#[0-9a-fA-F]{6})`));
+      assert.ok(m, `Missing hex token ${name}`);
+      return m[1];
+    };
+
+    const bgBase = token('--ms-bg-base');
+    const bgPanel = token('--ms-bg-panel');
+    const accent = token('--ms-accent');
+    const onAccent = token('--ms-on-accent');
+    const textPrimary = token('--ms-text-primary');
+    const textSecondary = token('--ms-text-secondary');
+    const textMuted = token('--ms-text-muted');
+
+    assert.ok(contrastRatio(textPrimary, bgBase) >= 12.0);
+    assert.ok(contrastRatio(textSecondary, bgPanel) >= 6.0);
+    assert.ok(contrastRatio(textMuted, bgBase) >= 4.5);
+    assert.ok(contrastRatio(textMuted, bgPanel) >= 4.5);
+    assert.ok(contrastRatio(onAccent, accent) >= 6.5);
+  });
+
+  it('ships valid strike-app.json and release-windows.yml metadata', () => {
+    const meta = JSON.parse(
+      fs.readFileSync(path.join(repoRoot, 'strike-app.json'), 'utf8'),
+    ) as Record<string, unknown>;
+    assert.equal(meta.id, 'mediastrike');
+    assert.equal(meta.name, 'MediaStrike');
+    assert.equal(meta.repo, 'Gerbzz/MediaStrike');
+    assert.equal(meta.lane, 'bucket_b');
+    assert.equal(meta.binary_name, 'MediaStrike.exe');
+    assert.equal(meta.portable_zip_pattern, 'MediaStrike-windows-x64.zip');
+    assert.equal(meta.appdata_dir, '%APPDATA%\\MediaStrike');
+    assert.equal(meta.ui_theme, 'pwds-dark-studio');
+    assert.equal(meta.release_workflow, '.github/workflows/release-windows.yml');
+    assert.ok(
+      fs.existsSync(path.join(repoRoot, String(meta.release_workflow))),
+      'release-windows.yml must exist at path declared in strike-app.json',
+    );
   });
 });

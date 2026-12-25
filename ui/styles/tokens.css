@@ -14,6 +14,7 @@
   --ms-accent: #f97316;
   --ms-accent-hover: #fb923c;
   --ms-accent-pressed: #ea580c;
+  --ms-on-accent: #090b0f;
   --ms-accent-soft: rgba(249, 115, 22, 0.14);
   --ms-accent-border: rgba(249, 115, 22, 0.38);
 
@@ -24,7 +25,7 @@
   /* Accessible Contrast Text Hierarchy (WCAG AA/AAA on #111318 & #181b22) */
   --ms-text-primary: #f4f6fa;
   --ms-text-secondary: #9da6b8;
-  --ms-text-muted: #6e778a;
+  --ms-text-muted: #848ea3;
 
   --ms-danger: #ef4444;
   --ms-danger-bg: rgba(239, 68, 68, 0.14);

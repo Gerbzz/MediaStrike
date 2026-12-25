@@ -238,8 +238,8 @@ select {
 .ms-btn-primary {
   background: var(--ms-accent);
   border-color: var(--ms-accent);
-  color: #ffffff;
-  font-weight: 600;
+  color: var(--ms-on-accent);
+  font-weight: 650;
 }
 
 .ms-btn-primary:hover:not(:disabled) {
@@ -275,7 +275,8 @@ select {
 
 .ms-btn-active .ms-count-pill {
   background: var(--ms-accent);
-  color: #ffffff;
+  color: var(--ms-on-accent);
+  font-weight: 650;
 }
 
 /* Workspace Body & Resizable Splitters */
@@ -1086,7 +1087,7 @@ select {
   border-radius: var(--ms-radius-md);
   border: 1px solid var(--ms-accent);
   background: var(--ms-accent);
-  color: #ffffff;
+  color: var(--ms-on-accent);
   display: inline-flex;
   align-items: center;
   justify-content: center;

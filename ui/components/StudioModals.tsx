@@ -28,7 +28,7 @@ const SHORTCUT_GROUPS = [
       { key: 'M', action: 'Mute or unmute' },
       { key: '↑ / ↓', action: 'Volume ±5%' },
       { key: 'C', action: 'Toggle subtitles' },
-      { key: 'Alt+← / →', action: 'Previous / next track' },
+      { key: 'Alt + ← / →', action: 'Previous / next track' },
     ],
   },
   {
