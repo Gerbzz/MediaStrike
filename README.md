@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/branding/MediaStrike-geometric.svg" alt="MediaStrike: an open viewing plane with a forward play cutout" width="160" height="160">
+  <img src="assets/branding/MediaStrike-geometric.png" alt="MediaStrike v2 instant-recognition logo" width="160" height="160">
 </p>
 
 <p align="center">

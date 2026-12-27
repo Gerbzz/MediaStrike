@@ -1,5 +1,5 @@
 import React from 'react';
-import mediaStrikeLogoUrl from '../../assets/branding/MediaStrike-geometric.svg';
+import mediaStrikeLogoUrl from '../../assets/branding/MediaStrike-geometric.png';
 import pwdsOrangeLogoUrl from '../../assets/branding/PWDS-logo-orange.svg';
 
 export function MediaStrikeBrandMark({ className = 'ms-brand-logo' }: { className?: string }) {
