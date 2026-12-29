@@ -22,3 +22,5 @@ pub mod resampler;
 pub mod rnnoise_c;
 pub mod scaletempo_c;
 pub mod spatializer;
+pub mod stereo_pan_c;
+pub mod stereo_widen_c;
