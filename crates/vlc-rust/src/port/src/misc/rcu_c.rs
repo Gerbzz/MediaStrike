@@ -318,9 +318,9 @@ mod tests {
         let handle = thread::spawn(move || {
             let _guard = VlcRcuReadGuard::new();
             assert!(vlc_rcu_read_held());
+            let seen = published_reader.load(Ordering::Acquire);
             entered_tx.send(()).expect("signal reader entry");
 
-            let seen = published_reader.load(Ordering::Acquire);
             thread::yield_now();
             done_reader.store(true, Ordering::Release);
             seen
