@@ -114,3 +114,5 @@ pub mod vlc_vout_display_h;
 pub mod vlc_vout_h;
 pub mod vlc_vout_osd_h;
 pub mod vlc_window_h;
+pub mod vlc_xlib_h;
+pub mod vlc_xml_h;
