@@ -9,11 +9,11 @@ export const PLAYBACK_SPEEDS = [0.5, 1.0, 1.5, 2.0] as const;
 export const STUDIO_SPEEDS = [0.5, 0.75, 1.0, 1.25, 1.5, 2.0] as const;
 
 export const SUPPORTED_VIDEO_EXTENSIONS = [
-  'mp4', 'm4v', 'mkv', 'avi', 'mov', 'webm', 'wmv', 'mpg', 'mpeg', 'ogv', 'ts', 'm2ts',
+  'mp4', 'm4v', 'mkv', 'mov', 'webm', 'ogv',
 ] as const;
 
 export const SUPPORTED_AUDIO_EXTENSIONS = [
-  'mp3', 'm4a', 'aac', 'wav', 'flac', 'ogg', 'opus', 'aiff',
+  'mp3', 'm4a', 'aac', 'wav', 'flac', 'ogg', 'opus',
 ] as const;
 
 export type RepeatMode = 'off' | 'all' | 'one';
@@ -99,9 +99,16 @@ export function repeatModeLabel(mode: RepeatMode): string {
 }
 
 export function nextSpeed(rate: number): number {
-  const idx = PLAYBACK_SPEEDS.findIndex((candidate) => Math.abs(candidate - rate) < 0.001);
-  if (idx === -1) return 1.5;
-  return PLAYBACK_SPEEDS[(idx + 1) % PLAYBACK_SPEEDS.length];
+  const idx = STUDIO_SPEEDS.findIndex((candidate) => Math.abs(candidate - rate) < 0.001);
+  if (idx !== -1) {
+    return STUDIO_SPEEDS[(idx + 1) % STUDIO_SPEEDS.length];
+  }
+  const higher = STUDIO_SPEEDS.find((candidate) => candidate > rate + 0.001);
+  return higher ?? STUDIO_SPEEDS[0];
+}
+
+export function formatSpeedLabel(rate: number): string {
+  return `${rate.toFixed(2).replace(/\.00$/, '.0').replace(/(\.\d)0$/, '$1')}×`;
 }
 
 export function validateRate(rate: number): number {

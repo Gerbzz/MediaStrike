@@ -1,27 +1,43 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  DEFAULT_PREFS,
+  SUPPORTED_AUDIO_EXTENSIONS,
+  SUPPORTED_VIDEO_EXTENSIONS,
   SessionQueue,
   abLoopWrapTarget,
   activeCuesAt,
   createTrackFromBrowserFile,
+  createTrackFromPath,
   extractEmbeddedSubtitleDesktop,
+  fetchMediaContentLength,
   filterSupportedBrowserFiles,
   isTauriDesktop,
   loadInitialDesktopState,
+  loadSubtitleFromPathDesktop,
   nextSpeed,
   parseBrowserSubtitleFile,
+  partitionDroppedPaths,
   persistSessionPrefs,
   pickAndScanLocalFolder,
   pickExternalSubtitleDesktop,
   pickLocalMediaFiles,
   probeTrackMetadata,
+  scanLocalFolderPath,
   setDesktopFullscreen,
+  setWindowTitle,
   shouldSuppressPlayerShortcuts,
-  createTrackFromPath,
+  subscribeDesktopDragDrop,
+  syncEnqueuePathsDesktop,
+  syncOpenOrSelectPathDesktop,
+  syncQueueClearDesktop,
+  syncQueueCycleRepeatDesktop,
+  syncQueueMoveDesktop,
+  syncQueueRemoveDesktop,
+  syncQueueSelectDesktop,
+  syncQueueStepDesktop,
   updateAbLoopA,
   updateAbLoopB,
   validateRate,
-  DEFAULT_PREFS,
   type AbLoopRange,
   type MediaTrackItem,
   type ProbedMediaInfo,
@@ -32,7 +48,6 @@ import {
 } from './core/appRuntime';
 import {
   IconFilePlus,
-  IconFocus,
   IconFolderOpen,
   IconInfo,
   IconInspector,
@@ -46,16 +61,35 @@ import { ScreeningStage } from './components/ScreeningStage';
 import { AboutModal, ShortcutsModal } from './components/StudioModals';
 import { TransportDeck } from './components/TransportDeck';
 
+const MIN_STAGE_WIDTH = 360;
+const MIN_LEFT_DRAWER = 220;
+const MIN_RIGHT_DRAWER = 230;
+const MAX_DRAWER_WIDTH = 440;
+const SPLITTER_WIDTH = 5;
+
+const BROWSER_MEDIA_ACCEPT = [
+  ...SUPPORTED_VIDEO_EXTENSIONS.map((ext) => `.${ext}`),
+  ...SUPPORTED_AUDIO_EXTENSIONS.map((ext) => `.${ext}`),
+].join(',');
+
 export function App() {
+  const appRootRef = useRef<HTMLDivElement | null>(null);
   const mediaRef = useRef<HTMLVideoElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const folderInputRef = useRef<HTMLInputElement | null>(null);
   const subtitleInputRef = useRef<HTMLInputElement | null>(null);
   const filePickerPlayNewRef = useRef<boolean>(true);
+  const subtitleOwnerTrackIdRef = useRef<string | null>(null);
+  const ownedBlobUrlsRef = useRef<Set<string>>(new Set());
+  const statusTimerRef = useRef<number | null>(null);
+  const lastOpenedDrawerRef = useRef<'left' | 'right'>('right');
 
   const [queue, setQueue] = useState<SessionQueue>(() => new SessionQueue());
   const [prefs, setPrefs] = useState<StudioSessionPrefs>(DEFAULT_PREFS);
   const [configDir, setConfigDir] = useState<string>('%APPDATA%\\MediaStrike');
+  const [viewportWidth, setViewportWidth] = useState<number>(() =>
+    typeof window !== 'undefined' ? window.innerWidth : 1340,
+  );
 
   const [playing, setPlaying] = useState(false);
   const [position, setPosition] = useState(0);
@@ -65,9 +99,12 @@ export function App() {
     null,
   );
   const [probedInfo, setProbedInfo] = useState<ProbedMediaInfo | null>(null);
+  const [probingMedia, setProbingMedia] = useState(false);
+  const [extractingSubtitle, setExtractingSubtitle] = useState(false);
+  const [resolvedUrlSize, setResolvedUrlSize] = useState<number | undefined>(undefined);
 
   const [focusView, setFocusView] = useState(false);
-  const [statusText, setStatusText] = useState('Ready for local media');
+  const [statusText, setStatusText] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [dragActive, setDragActive] = useState(false);
 
@@ -88,7 +125,95 @@ export function App() {
 
   const activeTrack = queue.currentItem();
 
-  // Bootstrap desktop or URL query demo/fixture state cleanly
+  const flashStatus = useCallback((message: string, autoClearMs = 4000) => {
+    if (statusTimerRef.current !== null) {
+      window.clearTimeout(statusTimerRef.current);
+      statusTimerRef.current = null;
+    }
+    setStatusText(message);
+    if (message && autoClearMs > 0) {
+      statusTimerRef.current = window.setTimeout(() => {
+        statusTimerRef.current = null;
+        setStatusText('');
+      }, autoClearMs);
+    }
+  }, []);
+
+  const registerBlobTracks = useCallback((tracks: readonly MediaTrackItem[]) => {
+    for (const track of tracks) {
+      if (track.mediaUrl.startsWith('blob:')) {
+        ownedBlobUrlsRef.current.add(track.mediaUrl);
+      }
+    }
+  }, []);
+
+  const revokeUnusedBlobs = useCallback(
+    (nextQueueItems: readonly MediaTrackItem[], nextFolderItems: readonly MediaTrackItem[]) => {
+      if (ownedBlobUrlsRef.current.size === 0) return;
+      const retained = new Set<string>();
+      for (const t of nextQueueItems) retained.add(t.mediaUrl);
+      for (const t of nextFolderItems) retained.add(t.mediaUrl);
+      for (const url of Array.from(ownedBlobUrlsRef.current)) {
+        if (!retained.has(url)) {
+          URL.revokeObjectURL(url);
+          ownedBlobUrlsRef.current.delete(url);
+        }
+      }
+    },
+    [],
+  );
+
+  // Clean up transient status timer and all owned Blob URLs on unmount
+  useEffect(() => {
+    return () => {
+      if (statusTimerRef.current !== null) {
+        window.clearTimeout(statusTimerRef.current);
+      }
+      for (const url of ownedBlobUrlsRef.current) {
+        URL.revokeObjectURL(url);
+      }
+      ownedBlobUrlsRef.current.clear();
+    };
+  }, []);
+
+  // Track container width via ResizeObserver + window resize so clamping is always exact
+  useEffect(() => {
+    const syncWidth = () => {
+      const w = appRootRef.current?.clientWidth || window.innerWidth;
+      setViewportWidth(w);
+    };
+    syncWidth();
+    window.addEventListener('resize', syncWidth);
+    const el = appRootRef.current;
+    if (el && typeof ResizeObserver !== 'undefined') {
+      const ro = new ResizeObserver(syncWidth);
+      ro.observe(el);
+      return () => {
+        ro.disconnect();
+        window.removeEventListener('resize', syncWidth);
+      };
+    }
+    return () => window.removeEventListener('resize', syncWidth);
+  }, []);
+
+  // Sync active filename to browser tab title AND native Tauri window titlebar
+  useEffect(() => {
+    const title = activeTrack ? `${activeTrack.name} — MediaStrike` : 'MediaStrike';
+    void setWindowTitle(title);
+  }, [activeTrack?.name]);
+
+  // Persist user preferences cleanly
+  const updatePrefs = useCallback((patch: Partial<StudioSessionPrefs>) => {
+    if (patch.showLeftPanel === true) lastOpenedDrawerRef.current = 'left';
+    if (patch.showQueuePanel === true) lastOpenedDrawerRef.current = 'right';
+    setPrefs((prev) => {
+      const next = { ...prev, ...patch };
+      void persistSessionPrefs(next);
+      return next;
+    });
+  }, []);
+
+  // Bootstrap desktop launch state, restore lastFolder, or load URL query fixtures
   useEffect(() => {
     let cancelled = false;
     (async () => {
@@ -100,41 +225,79 @@ export function App() {
 
         const nextQ = new SessionQueue();
         nextQ.setRepeat(init.prefs.repeat);
+        let initialTrackId: string | null = null;
 
         if (init.tracks.length > 0) {
           nextQ.enqueue(init.tracks);
-          if (init.currentIndex !== null) {
-            nextQ.select(init.currentIndex);
-          } else {
-            nextQ.select(0);
-          }
+          nextQ.select(init.currentIndex ?? 0);
+          initialTrackId = nextQ.currentItem()?.id ?? null;
           setQueue(nextQ);
           setFocusView(init.focusView);
-          setStatusText(`Loaded ${init.tracks[init.currentIndex ?? 0]?.name ?? 'media'}`);
+          flashStatus(`Loaded ${nextQ.currentItem()?.name ?? 'media'}`);
         } else {
-          // Support URL query parameter `?src=...` for automated screenshot & preview tests
+          // Support URL query parameters (`?src=...&srt=...&focus=1`) for preview & E2E verification
           const params = new URLSearchParams(window.location.search);
           const queryMedia = params.getAll('src');
           const queryFocus = params.get('focus') === '1';
           if (queryMedia.length > 0) {
             const items = await Promise.all(queryMedia.map((u) => createTrackFromPath(u)));
+            if (cancelled) return;
             nextQ.enqueue(items);
             nextQ.select(0);
+            initialTrackId = items[0]?.id ?? null;
             setQueue(nextQ);
             setFocusView(queryFocus);
-            setStatusText(`Playing ${items[0].name}`);
+            flashStatus(`Loaded ${items[0].name}`);
           } else {
             setQueue(nextQ);
           }
         }
 
-        if (init.initialSubtitle) {
+        if (init.initialSubtitle && initialTrackId) {
+          subtitleOwnerTrackIdRef.current = initialTrackId;
           setSubtitleTracks([init.initialSubtitle]);
           setActiveSubtitleId(init.initialSubtitle.id);
           setSubtitlesEnabled(true);
+          setSubtitleOffset(0);
         }
         if (init.initialSubtitleError) {
           setError(init.initialSubtitleError);
+        }
+
+        // Restore persisted lastFolder automatically on desktop startup
+        if (isTauriDesktop() && init.prefs.lastFolder) {
+          try {
+            const restored = await scanLocalFolderPath(init.prefs.lastFolder);
+            if (!cancelled && restored) {
+              setFolderLabel(restored.folderLabel);
+              setFolderItems(restored.items);
+            }
+          } catch {
+            // Folder may have been moved/deleted since last run; ignore quietly.
+          }
+        }
+
+        // Support `?srt=...` query hook for preview & automated E2E tests
+        const params = new URLSearchParams(window.location.search);
+        const srtUrl = params.get('srt');
+        if (srtUrl && initialTrackId) {
+          try {
+            const resp = await fetch(srtUrl);
+            if (resp.ok && !cancelled) {
+              const text = await resp.text();
+              const file = new File([text], srtUrl.split('/').pop() || 'captions.srt');
+              const sub = await parseBrowserSubtitleFile(file);
+              if (!cancelled) {
+                subtitleOwnerTrackIdRef.current = initialTrackId;
+                setSubtitleTracks([sub]);
+                setActiveSubtitleId(sub.id);
+                setSubtitlesEnabled(true);
+                setSubtitleOffset(0);
+              }
+            }
+          } catch {
+            // Ignore unreachable preview caption URL
+          }
         }
       } catch (err) {
         if (!cancelled) {
@@ -145,26 +308,28 @@ export function App() {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [flashStatus]);
 
-  // Persist user preferences cleanly
-  const updatePrefs = useCallback((patch: Partial<StudioSessionPrefs>) => {
-    setPrefs((prev) => {
-      const next = { ...prev, ...patch };
-      void persistSessionPrefs(next);
-      return next;
-    });
-  }, []);
-
-  // Probe stream metadata and reset per-clip markers when active track changes
+  // Probe stream metadata and isolate per-clip markers & subtitles on track switch
   useEffect(() => {
     setPosition(0);
     setDuration(0);
     setBufferedEnd(0);
     setVideoDimensions(null);
     setProbedInfo(null);
+    setProbingMedia(false);
+    setResolvedUrlSize(undefined);
     setAbLoop({ pointA: null, pointB: null });
     setBookmarks([]);
+
+    const nextId = activeTrack?.id ?? null;
+    if (subtitleOwnerTrackIdRef.current !== nextId) {
+      subtitleOwnerTrackIdRef.current = nextId;
+      setSubtitleTracks([]);
+      setActiveSubtitleId(null);
+      setSubtitlesEnabled(true);
+      setSubtitleOffset(0);
+    }
 
     if (!activeTrack) {
       setPlaying(false);
@@ -173,19 +338,32 @@ export function App() {
     }
 
     let cancelled = false;
-    (async () => {
-      const probed = await probeTrackMetadata(activeTrack);
-      if (!cancelled && probed) {
-        setProbedInfo(probed);
-      }
-    })();
+
+    // Fetch byte size for HTTP preview streams when not already known
+    if (activeTrack.sizeBytes === undefined && !isTauriDesktop()) {
+      void fetchMediaContentLength(activeTrack.mediaUrl).then((len) => {
+        if (!cancelled && len !== undefined) {
+          setResolvedUrlSize(len);
+        }
+      });
+    }
+
+    if (isTauriDesktop() && !activeTrack.path.startsWith('blob:')) {
+      setProbingMedia(true);
+      void probeTrackMetadata(activeTrack).then((probed) => {
+        if (!cancelled) {
+          setProbingMedia(false);
+          if (probed) setProbedInfo(probed);
+        }
+      });
+    }
 
     return () => {
       cancelled = true;
     };
   }, [activeTrack?.id]);
 
-  // Synchronize HTMLMediaElement audio & rate settings across track transitions
+  // Synchronize HTMLMediaElement audio & playback rate settings across track transitions
   useEffect(() => {
     const el = mediaRef.current;
     if (!el) return;
@@ -196,20 +374,96 @@ export function App() {
     } catch {
       el.playbackRate = 1.0;
       updatePrefs({ speed: 1.0 });
-      setError(`Playback continues at 1× because this media rejected ${prefs.speed}×`);
+      setError(`Playback continues at 1.0× because this media rejected ${prefs.speed}×`);
     }
   }, [activeTrack?.id, prefs.volume, prefs.muted, prefs.speed, updatePrefs]);
 
-  // Drag-resize handlers for left & right studio panels
+  // Compute responsive drawer layout so center stage ALWAYS keeps >= MIN_STAGE_WIDTH
+  const layout = useMemo(() => {
+    const wantLeft = !focusView && prefs.showLeftPanel;
+    const wantRight = !focusView && prefs.showQueuePanel;
+
+    if (!wantLeft && !wantRight) {
+      return { showLeft: false, showRight: false, leftWidth: 0, rightWidth: 0 };
+    }
+
+    if (wantLeft && wantRight) {
+      const minNeeded = MIN_LEFT_DRAWER + MIN_RIGHT_DRAWER + MIN_STAGE_WIDTH + SPLITTER_WIDTH * 2;
+      if (viewportWidth < minNeeded) {
+        // Below ~820px, keep the most recently opened drawer so the stage stays usable
+        const keepLeft = lastOpenedDrawerRef.current === 'left';
+        const avail = Math.max(MIN_LEFT_DRAWER, viewportWidth - MIN_STAGE_WIDTH - SPLITTER_WIDTH);
+        return keepLeft
+          ? {
+              showLeft: true,
+              showRight: false,
+              leftWidth: Math.min(prefs.leftWidth, avail, MAX_DRAWER_WIDTH),
+              rightWidth: 0,
+            }
+          : {
+              showLeft: false,
+              showRight: true,
+              leftWidth: 0,
+              rightWidth: Math.min(prefs.rightWidth, avail, MAX_DRAWER_WIDTH),
+            };
+      }
+
+      const maxCombined = viewportWidth - MIN_STAGE_WIDTH - SPLITTER_WIDTH * 2;
+      let leftW = Math.min(MAX_DRAWER_WIDTH, Math.max(MIN_LEFT_DRAWER, prefs.leftWidth));
+      let rightW = Math.min(MAX_DRAWER_WIDTH, Math.max(MIN_RIGHT_DRAWER, prefs.rightWidth));
+      if (leftW + rightW > maxCombined) {
+        const excess = leftW + rightW - maxCombined;
+        const leftSlack = leftW - MIN_LEFT_DRAWER;
+        const rightSlack = rightW - MIN_RIGHT_DRAWER;
+        const totalSlack = leftSlack + rightSlack;
+        if (totalSlack > 0) {
+          leftW = Math.round(leftW - (excess * leftSlack) / totalSlack);
+          rightW = Math.round(rightW - (excess * rightSlack) / totalSlack);
+        } else {
+          leftW = MIN_LEFT_DRAWER;
+          rightW = MIN_RIGHT_DRAWER;
+        }
+      }
+      return { showLeft: true, showRight: true, leftWidth: leftW, rightWidth: rightW };
+    }
+
+    const avail = Math.max(MIN_LEFT_DRAWER, viewportWidth - MIN_STAGE_WIDTH - SPLITTER_WIDTH);
+    if (wantLeft) {
+      return {
+        showLeft: true,
+        showRight: false,
+        leftWidth: Math.min(MAX_DRAWER_WIDTH, Math.max(MIN_LEFT_DRAWER, Math.min(prefs.leftWidth, avail))),
+        rightWidth: 0,
+      };
+    }
+    return {
+      showLeft: false,
+      showRight: true,
+      leftWidth: 0,
+      rightWidth: Math.min(MAX_DRAWER_WIDTH, Math.max(MIN_RIGHT_DRAWER, Math.min(prefs.rightWidth, avail))),
+    };
+  }, [focusView, prefs.showLeftPanel, prefs.showQueuePanel, prefs.leftWidth, prefs.rightWidth, viewportWidth]);
+
+  // Drag-resize handlers for left & right studio panels (clamped against MIN_STAGE_WIDTH)
   useEffect(() => {
     if (!resizingSide) return;
     const onMove = (e: PointerEvent) => {
       if (resizingSide === 'left') {
-        const clamped = Math.min(440, Math.max(220, e.clientX));
-        setPrefs((prev) => ({ ...prev, leftWidth: clamped }));
+        const otherUsed = layout.showRight ? layout.rightWidth + SPLITTER_WIDTH : 0;
+        const maxAllowed = Math.min(
+          MAX_DRAWER_WIDTH,
+          Math.max(MIN_LEFT_DRAWER, window.innerWidth - otherUsed - MIN_STAGE_WIDTH - SPLITTER_WIDTH),
+        );
+        const clamped = Math.min(maxAllowed, Math.max(MIN_LEFT_DRAWER, e.clientX));
+        setPrefs((prev) => ({ ...prev, leftWidth: Math.round(clamped) }));
       } else {
-        const clamped = Math.min(440, Math.max(230, window.innerWidth - e.clientX));
-        setPrefs((prev) => ({ ...prev, rightWidth: clamped }));
+        const otherUsed = layout.showLeft ? layout.leftWidth + SPLITTER_WIDTH : 0;
+        const maxAllowed = Math.min(
+          MAX_DRAWER_WIDTH,
+          Math.max(MIN_RIGHT_DRAWER, window.innerWidth - otherUsed - MIN_STAGE_WIDTH - SPLITTER_WIDTH),
+        );
+        const clamped = Math.min(maxAllowed, Math.max(MIN_RIGHT_DRAWER, window.innerWidth - e.clientX));
+        setPrefs((prev) => ({ ...prev, rightWidth: Math.round(clamped) }));
       }
     };
     const onUp = () => {
@@ -225,14 +479,21 @@ export function App() {
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', onUp);
     };
-  }, [resizingSide]);
+  }, [resizingSide, layout.showLeft, layout.showRight, layout.leftWidth, layout.rightWidth]);
 
   const enqueueTracks = useCallback(
-    (tracks: MediaTrackItem[], playNew: boolean) => {
+    (tracks: MediaTrackItem[], playNew: boolean): MediaTrackItem | null => {
       if (tracks.length === 0) {
         setError('No supported local media files were selected');
-        return;
+        return null;
       }
+      registerBlobTracks(tracks);
+      void syncEnqueuePathsDesktop(
+        tracks.map((t) => t.path),
+        playNew,
+      );
+
+      let activatedTrack: MediaTrackItem | null = null;
       setQueue((prev) => {
         const next = prev.clone();
         const { firstAdded, truncated } = next.enqueue(tracks);
@@ -249,7 +510,8 @@ export function App() {
           next.select(firstAdded);
           const chosen = next.currentItem();
           if (chosen) {
-            setStatusText(`Playing ${chosen.name}`);
+            activatedTrack = chosen;
+            flashStatus(`Playing ${chosen.name}`);
             if (!chosen.path.startsWith('blob:')) {
               const recent = [
                 chosen.path,
@@ -259,13 +521,77 @@ export function App() {
             }
           }
         } else {
-          setStatusText(`Added ${tracks.length} file(s) to session queue`);
+          flashStatus(`Added ${tracks.length} file${tracks.length === 1 ? '' : 's'} to queue`);
         }
         return next;
       });
+      return activatedTrack ?? tracks[0] ?? null;
     },
-    [prefs.recentFiles, updatePrefs],
+    [prefs.recentFiles, updatePrefs, flashStatus, registerBlobTracks],
   );
+
+  // Subscribe to Tauri 2 native OS drag-and-drop events (fixes broken Windows Explorer file drops)
+  useEffect(() => {
+    if (!isTauriDesktop()) return;
+    let active = true;
+    let unlistenFn: (() => void) | null = null;
+
+    void subscribeDesktopDragDrop({
+      onEnter: () => {
+        if (active) setDragActive(true);
+      },
+      onLeave: () => {
+        if (active) setDragActive(false);
+      },
+      onDrop: (paths) => {
+        if (!active || paths.length === 0) return;
+        void (async () => {
+          const { mediaPaths, subtitlePath } = partitionDroppedPaths(paths);
+          let targetTrackId = activeTrack?.id ?? null;
+
+          if (mediaPaths.length > 0) {
+            const items = await Promise.all(mediaPaths.map((p) => createTrackFromPath(p)));
+            const started = enqueueTracks(items, true);
+            if (started) targetTrackId = started.id;
+          }
+
+          if (subtitlePath) {
+            if (!targetTrackId) {
+              setError('Open a video or audio clip before dropping a subtitle file');
+              return;
+            }
+            try {
+              const sub = await loadSubtitleFromPathDesktop(subtitlePath);
+              subtitleOwnerTrackIdRef.current = targetTrackId;
+              setSubtitleTracks((prev) => [...prev.filter((s) => s.label !== sub.label), sub]);
+              setActiveSubtitleId(sub.id);
+              setSubtitlesEnabled(true);
+              setSubtitleOffset(0);
+              setError(null);
+              flashStatus(`Loaded captions: ${sub.label}`);
+            } catch (err) {
+              setError(err instanceof Error ? err.message : String(err));
+            }
+          }
+
+          if (mediaPaths.length === 0 && !subtitlePath) {
+            setError('Unsupported file format dropped onto MediaStrike');
+          }
+        })();
+      },
+    }).then((unlisten) => {
+      if (active) {
+        unlistenFn = unlisten;
+      } else {
+        unlisten();
+      }
+    });
+
+    return () => {
+      active = false;
+      unlistenFn?.();
+    };
+  }, [activeTrack?.id, enqueueTracks, flashStatus]);
 
   const handleOpenFiles = useCallback(
     async (playNew = true) => {
@@ -311,12 +637,12 @@ export function App() {
       void el.play().catch((err) => {
         setError(`Playback could not start: ${err instanceof Error ? err.message : String(err)}`);
       });
-      setStatusText(`Playing ${activeTrack.name}`);
+      flashStatus(`Playing ${activeTrack.name}`);
     } else {
       el.pause();
-      setStatusText('Paused');
+      flashStatus('Paused');
     }
-  }, [activeTrack]);
+  }, [activeTrack, flashStatus]);
 
   const handleSeekCommit = useCallback(
     (seconds: number) => {
@@ -338,38 +664,46 @@ export function App() {
     [activeTrack, duration, handleSeekCommit],
   );
 
-  const handleFrameStep = useCallback(() => {
-    const el = mediaRef.current;
-    if (!el || !activeTrack || activeTrack.audioOnly) return;
-    if (!el.paused) el.pause();
-    const fps = probedInfo?.fps && probedInfo.fps > 0 ? probedInfo.fps : 30;
-    handleSeekCommit(el.currentTime + 1 / fps);
-    setStatusText(`Stepped +1 frame (${fps} fps)`);
-  }, [activeTrack, probedInfo?.fps, handleSeekCommit]);
+  const handleFrameStep = useCallback(
+    (direction: 1 | -1 = 1) => {
+      const el = mediaRef.current;
+      if (!el || !activeTrack || activeTrack.audioOnly) return;
+      if (!el.paused) el.pause();
+      const fps = probedInfo?.fps && probedInfo.fps > 0 ? probedInfo.fps : 30;
+      handleSeekCommit(el.currentTime + (direction * 1) / fps);
+      flashStatus(`Stepped ${direction > 0 ? '+1' : '−1'} frame (${fps} fps)`);
+    },
+    [activeTrack, probedInfo?.fps, handleSeekCommit, flashStatus],
+  );
 
-  const handleSelectTrack = useCallback((index: number) => {
-    setQueue((prev) => {
-      const next = prev.clone();
-      if (next.select(index)) {
-        const item = next.currentItem();
-        if (item) setStatusText(`Playing ${item.name}`);
-        setError(null);
-      }
-      return next;
-    });
-  }, []);
+  const handleSelectTrack = useCallback(
+    (index: number) => {
+      void syncQueueSelectDesktop(index);
+      setQueue((prev) => {
+        const next = prev.clone();
+        if (next.select(index)) {
+          const item = next.currentItem();
+          if (item) flashStatus(`Playing ${item.name}`);
+          setError(null);
+        }
+        return next;
+      });
+    },
+    [flashStatus],
+  );
 
   const handleNextTrack = useCallback(() => {
+    void syncQueueStepDesktop('next');
     setQueue((prev) => {
       const nextIdx = prev.nextIndex();
       if (nextIdx === null) return prev;
       const next = prev.clone();
       next.select(nextIdx);
       const item = next.currentItem();
-      if (item) setStatusText(`Playing ${item.name}`);
+      if (item) flashStatus(`Playing ${item.name}`);
       return next;
     });
-  }, []);
+  }, [flashStatus]);
 
   const handlePrevTrack = useCallback(() => {
     const el = mediaRef.current;
@@ -377,6 +711,7 @@ export function App() {
       handleSeekCommit(0);
       return;
     }
+    void syncQueueStepDesktop('prev');
     setQueue((prev) => {
       const prevIdx = prev.previousIndex();
       if (prevIdx === null) {
@@ -386,29 +721,30 @@ export function App() {
       const next = prev.clone();
       next.select(prevIdx);
       const item = next.currentItem();
-      if (item) setStatusText(`Playing ${item.name}`);
+      if (item) flashStatus(`Playing ${item.name}`);
       return next;
     });
-  }, [handleSeekCommit]);
+  }, [handleSeekCommit, flashStatus]);
 
   const handleEnded = useCallback(() => {
+    void syncQueueStepDesktop('finished');
     const finishIdx = queue.finishedIndex();
     if (finishIdx !== null) {
       if (finishIdx === queue.current()) {
         const el = mediaRef.current;
         if (el) {
           el.currentTime = 0;
-          void el.play();
-          setStatusText(`Replaying ${activeTrack?.name ?? 'track'}`);
+          void el.play().catch(() => {});
+          flashStatus(`Replaying ${activeTrack?.name ?? 'track'}`);
         }
       } else {
         handleSelectTrack(finishIdx);
       }
     } else {
       setPlaying(false);
-      setStatusText('Finished');
+      flashStatus('Finished');
     }
-  }, [queue, activeTrack?.name, handleSelectTrack]);
+  }, [queue, activeTrack?.name, handleSelectTrack, flashStatus]);
 
   const handleToggleMute = useCallback(() => {
     updatePrefs({ muted: !prefs.muted });
@@ -440,6 +776,7 @@ export function App() {
   }, [prefs.speed, handleSelectSpeed]);
 
   const handleCycleRepeat = useCallback(() => {
+    void syncQueueCycleRepeatDesktop();
     setQueue((prev) => {
       const next = prev.clone();
       const mode: RepeatMode = next.cycleRepeat();
@@ -458,47 +795,54 @@ export function App() {
 
   const handleLoadExternalSubtitle = useCallback(async () => {
     if (!activeTrack) {
-      setError('Open a video before loading subtitles');
+      setError('Open a video or audio clip before loading captions');
       return;
     }
     if (isTauriDesktop()) {
       try {
         const sub = await pickExternalSubtitleDesktop();
         if (sub) {
+          subtitleOwnerTrackIdRef.current = activeTrack.id;
           setSubtitleTracks((prev) => [...prev.filter((s) => s.label !== sub.label), sub]);
           setActiveSubtitleId(sub.id);
           setSubtitlesEnabled(true);
+          setSubtitleOffset(0);
           setError(null);
-          setStatusText(`Loaded subtitle file ${sub.label}`);
+          flashStatus(`Loaded captions: ${sub.label}`);
         }
       } catch (err) {
         setError(err instanceof Error ? err.message : String(err));
-        setStatusText('Kept the current playback');
+        flashStatus('Kept current playback');
       }
       return;
     }
     subtitleInputRef.current?.click();
-  }, [activeTrack]);
+  }, [activeTrack, flashStatus]);
 
   const handleSelectEmbeddedSubtitle = useCallback(
     async (streamIndex: number, label: string) => {
       if (!activeTrack) return;
+      setExtractingSubtitle(true);
       try {
         const loaded = await extractEmbeddedSubtitleDesktop(
           activeTrack.path,
           streamIndex,
           label,
         );
+        subtitleOwnerTrackIdRef.current = activeTrack.id;
         setSubtitleTracks((prev) => [...prev.filter((s) => s.id !== loaded.id), loaded]);
         setActiveSubtitleId(loaded.id);
         setSubtitlesEnabled(true);
+        setSubtitleOffset(0);
         setError(null);
-        setStatusText(`Selected ${label}`);
+        flashStatus(`Selected ${label}`);
       } catch (err) {
         setError(err instanceof Error ? err.message : String(err));
+      } finally {
+        setExtractingSubtitle(false);
       }
     },
-    [activeTrack],
+    [activeTrack, flashStatus],
   );
 
   const handleAddBookmark = useCallback(() => {
@@ -514,12 +858,16 @@ export function App() {
         },
       ].sort((a, b) => a.timeSecs - b.timeSecs),
     );
-    setStatusText('Added timecode mark');
-  }, [activeTrack, position]);
+    flashStatus('Added timecode mark');
+  }, [activeTrack, position, flashStatus]);
 
-  // Global studio keyboard shortcuts (strictly suppressed when typing in search/filter inputs)
+  // Global studio keyboard shortcuts (strictly suppressed behind open modals and inside text inputs)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if (showShortcuts || showAbout || document.querySelector('dialog[open]')) {
+        return;
+      }
+
       const activeEl = document.activeElement as HTMLElement | null;
       if (
         shouldSuppressPlayerShortcuts(
@@ -558,7 +906,7 @@ export function App() {
       }
       if (e.key === '?' || (e.key === '/' && e.shiftKey)) {
         e.preventDefault();
-        setShowShortcuts((v) => !v);
+        setShowShortcuts(true);
         return;
       }
       if (e.key === 'F11') {
@@ -566,7 +914,7 @@ export function App() {
         if (activeTrack || focusView) handleToggleFocus();
         return;
       }
-      if (e.key === 'Escape' && focusView && !showShortcuts && !showAbout) {
+      if (e.key === 'Escape' && focusView) {
         e.preventDefault();
         handleToggleFocus();
         return;
@@ -575,6 +923,7 @@ export function App() {
       if (!activeTrack) return;
 
       if (e.key === ' ' || e.key.toLowerCase() === 'k') {
+        if (e.key === ' ' && activeEl?.tagName === 'BUTTON') return;
         e.preventDefault();
         handleTogglePlay();
       } else if (e.altKey && e.key === 'ArrowLeft') {
@@ -591,7 +940,10 @@ export function App() {
         handleSkip(5);
       } else if (e.key === '.') {
         e.preventDefault();
-        handleFrameStep();
+        handleFrameStep(1);
+      } else if (e.key === ',') {
+        e.preventDefault();
+        handleFrameStep(-1);
       } else if (e.key.toLowerCase() === 'm') {
         e.preventDefault();
         handleToggleMute();
@@ -611,19 +963,24 @@ export function App() {
         e.preventDefault();
         if (subtitlesEnabled && activeSubtitleId) {
           setSubtitlesEnabled(false);
+          flashStatus('Captions off');
         } else if (subtitleTracks.length > 0) {
           setSubtitlesEnabled(true);
           setActiveSubtitleId(activeSubtitleId ?? subtitleTracks[0].id);
+          flashStatus('Captions on');
         }
       } else if (e.key === '[') {
         e.preventDefault();
         setAbLoop((cur) => updateAbLoopA(cur, mediaRef.current?.currentTime ?? position));
+        flashStatus('Set loop point A');
       } else if (e.key === ']') {
         e.preventDefault();
         setAbLoop((cur) => updateAbLoopB(cur, mediaRef.current?.currentTime ?? position));
+        flashStatus('Set loop point B');
       } else if (e.key === '\\') {
         e.preventDefault();
         setAbLoop({ pointA: null, pointB: null });
+        flashStatus('Cleared A–B loop');
       } else if (e.key.toLowerCase() === 'b') {
         e.preventDefault();
         handleAddBookmark();
@@ -655,6 +1012,7 @@ export function App() {
     handleCycleSpeed,
     handleCycleRepeat,
     handleAddBookmark,
+    flashStatus,
   ]);
 
   const activeSubtitle = useMemo(
@@ -671,42 +1029,80 @@ export function App() {
     [activeSubtitle, position, subtitleOffset],
   );
 
-  // Support `?subText=...` or inline cues loaded via test hook for headless visual verification
-  useEffect(() => {
-    const params = new URLSearchParams(window.location.search);
-    const srtUrl = params.get('srt');
-    if (!srtUrl) return;
-    let cancelled = false;
-    (async () => {
-      try {
-        const resp = await fetch(srtUrl);
-        if (!resp.ok) return;
-        const text = await resp.text();
-        const blob = new File([text], srtUrl.split('/').pop() || 'captions.srt');
-        const sub = await parseBrowserSubtitleFile(blob);
-        if (!cancelled) {
-          setSubtitleTracks([sub]);
-          setActiveSubtitleId(sub.id);
-          setSubtitlesEnabled(true);
-        }
-      } catch {
-        // Ignore missing test caption URL
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, []);
+  const activeTrackWithSize = useMemo(
+    () =>
+      activeTrack
+        ? {
+            ...activeTrack,
+            sizeBytes: activeTrack.sizeBytes ?? resolvedUrlSize,
+          }
+        : null,
+    [activeTrack, resolvedUrlSize],
+  );
 
   const resolvedWidth = probedInfo?.width ?? videoDimensions?.width;
   const resolvedHeight = probedInfo?.height ?? videoDimensions?.height;
 
+  const adjustSubtitleOffset = useCallback(
+    (delta: number, reset?: boolean) => {
+      if (!activeSubtitle) return;
+      setSubtitleOffset((cur) =>
+        reset ? 0 : Math.round(Math.min(5, Math.max(-5, cur + delta)) * 10) / 10,
+      );
+    },
+    [activeSubtitle],
+  );
+
+  const handleSplitterKeyDown = (side: 'left' | 'right', e: React.KeyboardEvent<HTMLDivElement>) => {
+    const step = e.shiftKey ? 40 : 16;
+    if (e.key === 'Home') {
+      e.preventDefault();
+      updatePrefs(
+        side === 'left'
+          ? { leftWidth: DEFAULT_PREFS.leftWidth }
+          : { rightWidth: DEFAULT_PREFS.rightWidth },
+      );
+      return;
+    }
+    if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+    e.preventDefault();
+    e.stopPropagation();
+
+    const currentW = appRootRef.current?.clientWidth || window.innerWidth;
+    const delta = side === 'left'
+      ? (e.key === 'ArrowRight' ? step : -step)
+      : (e.key === 'ArrowLeft' ? step : -step);
+
+    if (side === 'left') {
+      const otherUsed = layout.showRight ? layout.rightWidth + SPLITTER_WIDTH : 0;
+      const maxAllowed = Math.min(
+        MAX_DRAWER_WIDTH,
+        Math.max(MIN_LEFT_DRAWER, currentW - otherUsed - MIN_STAGE_WIDTH - SPLITTER_WIDTH),
+      );
+      updatePrefs({
+        leftWidth: Math.min(maxAllowed, Math.max(MIN_LEFT_DRAWER, layout.leftWidth + delta)),
+      });
+    } else {
+      const otherUsed = layout.showLeft ? layout.leftWidth + SPLITTER_WIDTH : 0;
+      const maxAllowed = Math.min(
+        MAX_DRAWER_WIDTH,
+        Math.max(MIN_RIGHT_DRAWER, currentW - otherUsed - MIN_STAGE_WIDTH - SPLITTER_WIDTH),
+      );
+      updatePrefs({
+        rightWidth: Math.min(maxAllowed, Math.max(MIN_RIGHT_DRAWER, layout.rightWidth + delta)),
+      });
+    }
+  };
+
   return (
     <div
+      ref={appRootRef}
       className="ms-app"
       onDragOver={(e) => {
-        e.preventDefault();
-        setDragActive(true);
+        if (e.dataTransfer?.types?.includes('Files')) {
+          e.preventDefault();
+          setDragActive(true);
+        }
       }}
       onDragLeave={(e) => {
         if (e.currentTarget === e.target) {
@@ -714,22 +1110,31 @@ export function App() {
         }
       }}
       onDrop={async (e) => {
+        if (!e.dataTransfer?.files?.length) return;
         e.preventDefault();
         setDragActive(false);
-        if (!e.dataTransfer?.files?.length) return;
         const { mediaFiles, subtitleFile } = filterSupportedBrowserFiles(e.dataTransfer.files);
+        let targetTrackId = activeTrack?.id ?? null;
+
         if (mediaFiles.length > 0) {
           const items = mediaFiles.map(createTrackFromBrowserFile);
-          enqueueTracks(items, true);
+          const started = enqueueTracks(items, true);
+          if (started) targetTrackId = started.id;
         }
         if (subtitleFile) {
+          if (!targetTrackId) {
+            setError('Open a video or audio clip before dropping a subtitle file');
+            return;
+          }
           try {
             const sub = await parseBrowserSubtitleFile(subtitleFile);
+            subtitleOwnerTrackIdRef.current = targetTrackId;
             setSubtitleTracks((prev) => [...prev.filter((s) => s.label !== sub.label), sub]);
             setActiveSubtitleId(sub.id);
             setSubtitlesEnabled(true);
+            setSubtitleOffset(0);
             setError(null);
-            setStatusText(`Loaded subtitle file ${sub.label}`);
+            flashStatus(`Loaded captions: ${sub.label}`);
           } catch (err) {
             setError(err instanceof Error ? err.message : String(err));
           }
@@ -744,7 +1149,7 @@ export function App() {
         ref={fileInputRef}
         type="file"
         multiple
-        accept="video/*,audio/*,.mkv,.avi,.flac,.opus,.webm,.mov,.mp4,.mp3,.wav"
+        accept={BROWSER_MEDIA_ACCEPT}
         style={{ display: 'none' }}
         onChange={(e) => {
           const files = e.target.files;
@@ -770,8 +1175,11 @@ export function App() {
             const { mediaFiles } = filterSupportedBrowserFiles(files);
             const firstRel = files[0].webkitRelativePath;
             const folderName = firstRel ? firstRel.split('/')[0] : 'Selected folder';
+            const nextFolderTracks = mediaFiles.map(createTrackFromBrowserFile);
+            registerBlobTracks(nextFolderTracks);
             setFolderLabel(folderName);
-            setFolderItems(mediaFiles.map(createTrackFromBrowserFile));
+            setFolderItems(nextFolderTracks);
+            revokeUnusedBlobs(queue.items(), nextFolderTracks);
             updatePrefs({ showLeftPanel: true, leftTab: 'browser' });
           }
           e.target.value = '';
@@ -785,22 +1193,24 @@ export function App() {
         onChange={async (e) => {
           const file = e.target.files?.[0];
           e.target.value = '';
-          if (!file) return;
+          if (!file || !activeTrack) return;
           try {
             const sub = await parseBrowserSubtitleFile(file);
+            subtitleOwnerTrackIdRef.current = activeTrack.id;
             setSubtitleTracks((prev) => [...prev.filter((s) => s.label !== sub.label), sub]);
             setActiveSubtitleId(sub.id);
             setSubtitlesEnabled(true);
+            setSubtitleOffset(0);
             setError(null);
-            setStatusText(`Loaded subtitle file ${sub.label}`);
+            flashStatus(`Loaded captions: ${sub.label}`);
           } catch (err) {
             setError(err instanceof Error ? err.message : String(err));
-            setStatusText('Kept the current playback');
+            flashStatus('Kept current playback');
           }
         }}
       />
 
-      {/* Top Studio Header Bar */}
+      {/* Top Studio Header Bar (Single canonical rail switcher; zero duplicate Focus button) */}
       {!focusView && (
         <header className="ms-topbar">
           <div className="ms-topbar-left">
@@ -809,7 +1219,7 @@ export function App() {
               <span className="ms-brand-name">MediaStrike</span>
             </div>
 
-            <div className="ms-divider-v" />
+            <div className="ms-divider-v" aria-hidden="true" />
 
             <div className="ms-now-meta">
               {activeTrack ? (
@@ -819,7 +1229,7 @@ export function App() {
                   </span>
                   <div className="ms-tech-badges">
                     <span className="ms-badge">
-                      <span className="ms-badge-dot" />
+                      <span className="ms-badge-dot" aria-hidden="true" />
                       {probedInfo?.videoCodec ?? activeTrack.extension}
                     </span>
                     {!activeTrack.audioOnly && resolvedWidth && resolvedHeight && (
@@ -836,7 +1246,7 @@ export function App() {
                   </div>
                 </>
               ) : (
-                <span className="ms-now-idle">Local video & audio screening studio</span>
+                <span className="ms-now-idle">Local video &amp; audio screening deck</span>
               )}
             </div>
           </div>
@@ -852,11 +1262,12 @@ export function App() {
               <span>Open files</span>
             </button>
 
-            <div className="ms-divider-v" />
+            <div className="ms-divider-v" aria-hidden="true" />
 
             <button
               type="button"
-              className={`ms-btn ${prefs.showLeftPanel && prefs.leftTab === 'browser' ? 'ms-btn-active' : ''}`}
+              className={`ms-btn ${layout.showLeft && prefs.leftTab === 'browser' ? 'ms-btn-active' : ''}`}
+              aria-pressed={layout.showLeft && prefs.leftTab === 'browser'}
               onClick={() =>
                 updatePrefs({
                   showLeftPanel: !(prefs.showLeftPanel && prefs.leftTab === 'browser'),
@@ -871,7 +1282,8 @@ export function App() {
 
             <button
               type="button"
-              className={`ms-btn ${prefs.showLeftPanel && prefs.leftTab === 'inspector' ? 'ms-btn-active' : ''}`}
+              className={`ms-btn ${layout.showLeft && prefs.leftTab === 'inspector' ? 'ms-btn-active' : ''}`}
+              aria-pressed={layout.showLeft && prefs.leftTab === 'inspector'}
               onClick={() =>
                 updatePrefs({
                   showLeftPanel: !(prefs.showLeftPanel && prefs.leftTab === 'inspector'),
@@ -886,7 +1298,8 @@ export function App() {
 
             <button
               type="button"
-              className={`ms-btn ${prefs.showQueuePanel ? 'ms-btn-active' : ''}`}
+              className={`ms-btn ${layout.showRight ? 'ms-btn-active' : ''}`}
+              aria-pressed={layout.showRight}
               onClick={() => updatePrefs({ showQueuePanel: !prefs.showQueuePanel })}
               title="Toggle session queue (Ctrl+Q)"
             >
@@ -895,18 +1308,7 @@ export function App() {
               <span className="ms-count-pill">{queue.items().length}</span>
             </button>
 
-            <div className="ms-divider-v" />
-
-            <button
-              type="button"
-              className="ms-btn ms-btn-ghost"
-              disabled={!activeTrack}
-              onClick={handleToggleFocus}
-              title="Focus theater view (F11)"
-            >
-              <IconFocus size={14} />
-              <span>Focus</span>
-            </button>
+            <div className="ms-divider-v" aria-hidden="true" />
 
             <button
               type="button"
@@ -933,17 +1335,17 @@ export function App() {
 
       {/* Main Resizable 3-Pane Studio Workspace */}
       <div className="ms-workspace">
-        {!focusView && prefs.showLeftPanel && (
+        {layout.showLeft && (
           <>
             <LeftStudioPanel
-              width={prefs.leftWidth}
+              width={layout.leftWidth}
               activeTab={prefs.leftTab}
-              onChangeTab={(tab) => updatePrefs({ leftTab: tab })}
               folderLabel={folderLabel}
               folderItems={folderItems}
               recentFiles={prefs.recentFiles}
-              activeTrack={activeTrack}
+              activeTrack={activeTrackWithSize}
               probedInfo={probedInfo}
+              probingMedia={probingMedia}
               videoDimensions={videoDimensions}
               duration={duration}
               speed={prefs.speed}
@@ -955,6 +1357,7 @@ export function App() {
               bookmarks={bookmarks}
               onChooseFolder={() => void handleChooseFolder()}
               onPlayFolderItem={(item) => {
+                void syncOpenOrSelectPathDesktop(item.path);
                 const existing = queue
                   .items()
                   .findIndex((q) => q.path === item.path && q.name === item.name);
@@ -965,21 +1368,23 @@ export function App() {
                 }
               }}
               onOpenRecentPath={async (path) => {
+                void syncOpenOrSelectPathDesktop(path);
                 const track = await createTrackFromPath(path);
                 enqueueTracks([track], true);
               }}
-              onAdjustSubtitleOffset={(delta, reset) =>
-                setSubtitleOffset((cur) =>
-                  reset ? 0 : Math.round(Math.min(5, Math.max(-5, cur + delta)) * 10) / 10,
-                )
-              }
-              onSetLoopA={() =>
-                setAbLoop((cur) => updateAbLoopA(cur, mediaRef.current?.currentTime ?? position))
-              }
-              onSetLoopB={() =>
-                setAbLoop((cur) => updateAbLoopB(cur, mediaRef.current?.currentTime ?? position))
-              }
-              onClearLoop={() => setAbLoop({ pointA: null, pointB: null })}
+              onAdjustSubtitleOffset={adjustSubtitleOffset}
+              onSetLoopA={() => {
+                setAbLoop((cur) => updateAbLoopA(cur, mediaRef.current?.currentTime ?? position));
+                flashStatus('Set loop point A');
+              }}
+              onSetLoopB={() => {
+                setAbLoop((cur) => updateAbLoopB(cur, mediaRef.current?.currentTime ?? position));
+                flashStatus('Set loop point B');
+              }}
+              onClearLoop={() => {
+                setAbLoop({ pointA: null, pointB: null });
+                flashStatus('Cleared A–B loop');
+              }}
               onAddBookmark={handleAddBookmark}
               onJumpBookmark={handleSeekCommit}
               onDeleteBookmark={(id) =>
@@ -988,19 +1393,30 @@ export function App() {
             />
             <div
               role="separator"
+              tabIndex={0}
               aria-orientation="vertical"
               aria-label="Resize left studio drawer"
+              aria-valuemin={MIN_LEFT_DRAWER}
+              aria-valuemax={MAX_DRAWER_WIDTH}
+              aria-valuenow={layout.leftWidth}
               className={`ms-splitter ${resizingSide === 'left' ? 'ms-splitter-dragging' : ''}`}
               onPointerDown={() => setResizingSide('left')}
+              onKeyDown={(e) => handleSplitterKeyDown('left', e)}
             />
           </>
         )}
 
         <ScreeningStage
           mediaRef={mediaRef}
-          activeTrack={activeTrack}
+          activeTrack={activeTrackWithSize}
           playing={playing}
+          muted={prefs.muted}
           focusView={focusView}
+          videoDimensions={
+            resolvedWidth && resolvedHeight
+              ? { width: resolvedWidth, height: resolvedHeight }
+              : videoDimensions
+          }
           activeCues={activeCues}
           error={error}
           dragActive={dragActive}
@@ -1022,7 +1438,7 @@ export function App() {
             el.muted = prefs.muted;
             el.playbackRate = prefs.speed;
             void el.play().catch(() => {
-              // Autoplay blocked in browser preview until user interaction; frame 0 still renders cleanly.
+              // Autoplay may require gesture in browser preview; frame 0 still renders cleanly.
             });
           }}
           onTimeUpdate={() => {
@@ -1048,47 +1464,59 @@ export function App() {
             setError(
               `Could not decode "${activeTrack?.name ?? 'media file'}". Check that the file exists and uses a supported codec.`,
             );
-            setStatusText('Playback stopped');
+            flashStatus('Playback stopped', 0);
           }}
           onPlayStateChange={setPlaying}
         />
 
-        {!focusView && prefs.showQueuePanel && (
+        {layout.showRight && (
           <>
             <div
               role="separator"
+              tabIndex={0}
               aria-orientation="vertical"
               aria-label="Resize session queue drawer"
+              aria-valuemin={MIN_RIGHT_DRAWER}
+              aria-valuemax={MAX_DRAWER_WIDTH}
+              aria-valuenow={layout.rightWidth}
               className={`ms-splitter ${resizingSide === 'right' ? 'ms-splitter-dragging' : ''}`}
               onPointerDown={() => setResizingSide('right')}
+              onKeyDown={(e) => handleSplitterKeyDown('right', e)}
             />
             <QueuePanel
-              width={prefs.rightWidth}
+              width={layout.rightWidth}
               items={queue.items()}
               currentIndex={queue.current()}
               onSelectTrack={handleSelectTrack}
               onAddFiles={() => void handleOpenFiles(false)}
-              onRemoveTrack={(idx) =>
+              onRemoveTrack={(idx) => {
+                void syncQueueRemoveDesktop(idx);
                 setQueue((prev) => {
                   const next = prev.clone();
                   next.remove(idx);
+                  revokeUnusedBlobs(next.items(), folderItems);
                   return next;
-                })
-              }
-              onMoveTrack={(from, to) =>
+                });
+              }}
+              onMoveTrack={(from, to) => {
+                void syncQueueMoveDesktop(from, to);
                 setQueue((prev) => {
                   const next = prev.clone();
                   next.move(from, to);
                   return next;
-                })
-              }
-              onClearQueue={() =>
+                });
+              }}
+              onClearQueue={() => {
+                void syncQueueClearDesktop();
                 setQueue((prev) => {
                   const next = prev.clone();
                   next.clear();
+                  revokeUnusedBlobs(next.items(), folderItems);
                   return next;
-                })
-              }
+                });
+                setError(null);
+                flashStatus('Cleared session queue');
+              }}
             />
           </>
         )}
@@ -1096,7 +1524,7 @@ export function App() {
 
       {/* Bottom Precision Transport Deck */}
       <TransportDeck
-        activeTrack={activeTrack}
+        activeTrack={activeTrackWithSize}
         playing={playing}
         position={position}
         duration={duration}
@@ -1113,12 +1541,13 @@ export function App() {
         subtitleTracks={subtitleTracks}
         embeddedTracks={probedInfo?.embeddedSubtitles ?? []}
         subtitleOffset={subtitleOffset}
+        extractingSubtitle={extractingSubtitle}
         statusText={statusText}
         onTogglePlay={handleTogglePlay}
         onPrevTrack={handlePrevTrack}
         onNextTrack={handleNextTrack}
         onSkip={handleSkip}
-        onFrameStep={handleFrameStep}
+        onFrameStep={() => handleFrameStep(1)}
         onSeekCommit={handleSeekCommit}
         onVolumeChange={handleVolumeChange}
         onToggleMute={handleToggleMute}
@@ -1126,33 +1555,34 @@ export function App() {
         onCycleSpeed={handleCycleSpeed}
         onCycleRepeat={handleCycleRepeat}
         onToggleFocus={handleToggleFocus}
-        onSetLoopA={() =>
-          setAbLoop((cur) => updateAbLoopA(cur, mediaRef.current?.currentTime ?? position))
-        }
-        onSetLoopB={() =>
-          setAbLoop((cur) => updateAbLoopB(cur, mediaRef.current?.currentTime ?? position))
-        }
-        onClearLoop={() => setAbLoop({ pointA: null, pointB: null })}
+        onSetLoopA={() => {
+          setAbLoop((cur) => updateAbLoopA(cur, mediaRef.current?.currentTime ?? position));
+          flashStatus('Set loop point A');
+        }}
+        onSetLoopB={() => {
+          setAbLoop((cur) => updateAbLoopB(cur, mediaRef.current?.currentTime ?? position));
+          flashStatus('Set loop point B');
+        }}
+        onClearLoop={() => {
+          setAbLoop({ pointA: null, pointB: null });
+          flashStatus('Cleared A–B loop');
+        }}
         onAddBookmark={handleAddBookmark}
         onSelectSubtitle={(id) => {
           if (id === null) {
             setSubtitlesEnabled(false);
-            setStatusText('Subtitles off');
+            flashStatus('Captions off');
           } else {
             setActiveSubtitleId(id);
             setSubtitlesEnabled(true);
-            setStatusText('Switched subtitle track');
+            flashStatus('Switched caption track');
           }
         }}
         onSelectEmbeddedSubtitle={(idx, label) =>
           void handleSelectEmbeddedSubtitle(idx, label)
         }
         onLoadExternalSubtitle={() => void handleLoadExternalSubtitle()}
-        onAdjustSubtitleOffset={(delta, reset) =>
-          setSubtitleOffset((cur) =>
-            reset ? 0 : Math.round(Math.min(5, Math.max(-5, cur + delta)) * 10) / 10,
-          )
-        }
+        onAdjustSubtitleOffset={adjustSubtitleOffset}
       />
 
       <ShortcutsModal open={showShortcuts} onClose={() => setShowShortcuts(false)} />

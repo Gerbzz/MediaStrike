@@ -1,9 +1,67 @@
-import { useEffect } from 'react';
+import { useEffect, useId, useRef } from 'react';
 import {
   IconClose,
   MediaStrikeBrandMark,
   PwdsPublisherLogo,
 } from './Icons';
+
+interface ModalShellProps {
+  open: boolean;
+  onClose: () => void;
+  titleId: string;
+  narrow?: boolean;
+  children: React.ReactNode;
+}
+
+function ModalDialogShell({ open, onClose, titleId, narrow, children }: ModalShellProps) {
+  const dialogRef = useRef<HTMLDialogElement | null>(null);
+  const pressedOutsideRef = useRef(false);
+
+  useEffect(() => {
+    const dialog = dialogRef.current;
+    if (!dialog) return;
+
+    if (open) {
+      if (!dialog.open) {
+        dialog.showModal();
+      }
+    } else if (dialog.open) {
+      dialog.close();
+    }
+  }, [open]);
+
+  const isOutsideRect = (clientX: number, clientY: number, dialog: HTMLDialogElement) => {
+    const r = dialog.getBoundingClientRect();
+    return clientX < r.left || clientX > r.right || clientY < r.top || clientY > r.bottom;
+  };
+
+  return (
+    <dialog
+      ref={dialogRef}
+      className={`ms-dialog ${narrow ? 'ms-dialog-narrow' : ''}`}
+      aria-labelledby={titleId}
+      {...({ closedby: 'any' } as Record<string, string>)}
+      onClose={() => {
+        if (open) onClose();
+      }}
+      onPointerDown={(e) => {
+        const dialog = dialogRef.current;
+        if (!dialog) return;
+        pressedOutsideRef.current = isOutsideRect(e.clientX, e.clientY, dialog);
+      }}
+      onPointerUp={(e) => {
+        const dialog = dialogRef.current;
+        if (!dialog) return;
+        if (pressedOutsideRef.current && isOutsideRect(e.clientX, e.clientY, dialog)) {
+          dialog.close();
+        }
+        pressedOutsideRef.current = false;
+      }}
+    >
+      {open ? children : null}
+    </dialog>
+  );
+}
 
 interface ShortcutsModalProps {
   open: boolean;
@@ -15,9 +73,9 @@ const SHORTCUT_GROUPS = [
     title: 'Playback',
     items: [
       { key: 'Space / K', action: 'Play or pause' },
-      { key: '← / J', action: 'Step back 5 seconds' },
-      { key: '→ / L', action: 'Step forward 5 seconds' },
-      { key: '.', action: 'Advance 1 video frame' },
+      { key: 'Left / J', action: 'Step back 5 seconds' },
+      { key: 'Right / L', action: 'Step forward 5 seconds' },
+      { key: ', / .', action: 'Step back / forward 1 frame' },
       { key: 'S', action: 'Cycle speed preset' },
       { key: 'R', action: 'Cycle repeat mode' },
     ],
@@ -26,9 +84,9 @@ const SHORTCUT_GROUPS = [
     title: 'Audio & Captions',
     items: [
       { key: 'M', action: 'Mute or unmute' },
-      { key: '↑ / ↓', action: 'Volume ±5%' },
-      { key: 'C', action: 'Toggle subtitles' },
-      { key: 'Alt + ← / →', action: 'Previous / next track' },
+      { key: 'Up / Down', action: 'Volume ±5%' },
+      { key: 'C', action: 'Toggle captions' },
+      { key: 'Alt+Left / Right', action: 'Previous / next track' },
     ],
   },
   {
@@ -45,7 +103,7 @@ const SHORTCUT_GROUPS = [
     items: [
       { key: 'Ctrl+O', action: 'Open media files' },
       { key: 'Ctrl+B', action: 'Toggle folder browser' },
-      { key: 'Ctrl+I', action: 'Open stream inspector' },
+      { key: 'Ctrl+I', action: 'Toggle stream inspector' },
       { key: 'Ctrl+Q', action: 'Toggle session queue' },
       { key: 'F11', action: 'Toggle focus view' },
       { key: '?', action: 'Keyboard shortcuts' },
@@ -54,33 +112,18 @@ const SHORTCUT_GROUPS = [
 ];
 
 export function ShortcutsModal({ open, onClose }: ShortcutsModalProps) {
-  useEffect(() => {
-    if (!open) return;
-    const handler = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.stopPropagation();
-        onClose();
-      }
-    };
-    window.addEventListener('keydown', handler);
-    return () => window.removeEventListener('keydown', handler);
-  }, [open, onClose]);
-
-  if (!open) return null;
+  const titleId = useId();
 
   return (
-    <div
-      className="ms-modal-backdrop"
-      role="dialog"
-      aria-modal="true"
-      aria-label="Keyboard shortcuts"
-      onClick={onClose}
-    >
-      <div className="ms-modal" onClick={(e) => e.stopPropagation()}>
+    <ModalDialogShell open={open} onClose={onClose} titleId={titleId}>
+      <div className="ms-modal-body">
         <div className="ms-modal-header">
-          <h3 className="ms-modal-title">Keyboard shortcuts</h3>
+          <h1 id={titleId} className="ms-modal-title">
+            Keyboard shortcuts
+          </h1>
           <button
             type="button"
+            autoFocus
             className="ms-btn ms-btn-ghost ms-icon-btn"
             aria-label="Close keyboard shortcuts"
             onClick={onClose}
@@ -92,14 +135,12 @@ export function ShortcutsModal({ open, onClose }: ShortcutsModalProps) {
         <div className="ms-shortcut-grid">
           {SHORTCUT_GROUPS.map((group) => (
             <div key={group.title} className="ms-shortcut-section">
-              <h4>{group.title}</h4>
+              <h2>{group.title}</h2>
               <div className="ms-shortcut-list">
                 {group.items.map((item) => (
                   <div key={item.key} className="ms-shortcut-row">
                     <span>{item.action}</span>
-                    <kbd className="ms-kbd" style={{ marginRight: 0 }}>
-                      {item.key}
-                    </kbd>
+                    <kbd className="ms-kbd">{item.key}</kbd>
                   </div>
                 ))}
               </div>
@@ -107,7 +148,7 @@ export function ShortcutsModal({ open, onClose }: ShortcutsModalProps) {
           ))}
         </div>
       </div>
-    </div>
+    </ModalDialogShell>
   );
 }
 
@@ -118,36 +159,15 @@ interface AboutModalProps {
 }
 
 export function AboutModal({ open, configDir, onClose }: AboutModalProps) {
-  useEffect(() => {
-    if (!open) return;
-    const handler = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.stopPropagation();
-        onClose();
-      }
-    };
-    window.addEventListener('keydown', handler);
-    return () => window.removeEventListener('keydown', handler);
-  }, [open, onClose]);
-
-  if (!open) return null;
+  const titleId = useId();
 
   return (
-    <div
-      className="ms-modal-backdrop"
-      role="dialog"
-      aria-modal="true"
-      aria-label="About MediaStrike"
-      onClick={onClose}
-    >
-      <div
-        className="ms-modal"
-        style={{ maxWidth: 420, alignItems: 'center', textAlign: 'center' }}
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div style={{ alignSelf: 'flex-end', marginBottom: -8 }}>
+    <ModalDialogShell open={open} onClose={onClose} titleId={titleId} narrow>
+      <div className="ms-modal-body ms-modal-body-centered">
+        <div className="ms-modal-header" style={{ justifyContent: 'flex-end', marginBottom: -8 }}>
           <button
             type="button"
+            autoFocus
             className="ms-btn ms-btn-ghost ms-icon-btn"
             aria-label="Close about dialog"
             onClick={onClose}
@@ -158,44 +178,32 @@ export function AboutModal({ open, configDir, onClose }: AboutModalProps) {
 
         <MediaStrikeBrandMark className="ms-empty-logo" />
         <div style={{ display: 'flex', flexDirection: 'column', gap: 4, alignItems: 'center' }}>
-          <h3 className="ms-modal-title" style={{ fontSize: 18 }}>
+          <h1 id={titleId} className="ms-modal-title" style={{ fontSize: 18 }}>
             MediaStrike
-          </h3>
+          </h1>
           <span style={{ color: 'var(--ms-text-secondary)', fontSize: 12.5 }}>
-            Local video & audio screening player · Version 0.2.0
+            Local video &amp; audio screening player · Version 0.2.0
           </span>
         </div>
 
-        <div
-          className="ms-card"
-          style={{ width: '100%', textAlign: 'left', fontSize: 12 }}
-        >
-          <div className="ms-kv-grid">
-            <span className="ms-kv-key">Architecture</span>
-            <span className="ms-kv-val">Tauri 2 + Rust Core + Hardware Video</span>
-            <span className="ms-kv-key">Config path</span>
-            <span className="ms-kv-val" title={configDir}>
+        <div className="ms-modal-divider">
+          <dl className="ms-kv-grid" style={{ gridTemplateColumns: '90px minmax(0, 1fr)' }}>
+            <dt className="ms-kv-key">Runtime</dt>
+            <dd className="ms-kv-val">Tauri 2 · Rust Core · WebView2</dd>
+            <dt className="ms-kv-key">Config path</dt>
+            <dd className="ms-kv-val" title={configDir}>
               {configDir}
-            </span>
-            <span className="ms-kv-key">License</span>
-            <span className="ms-kv-val">MIT · Original Strike geometric mark</span>
-          </div>
+            </dd>
+            <dt className="ms-kv-key">License</dt>
+            <dd className="ms-kv-val">MIT · PWDS Strike geometric mark</dd>
+          </dl>
         </div>
 
-        <div
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            gap: 10,
-            paddingTop: 4,
-            color: 'var(--ms-text-secondary)',
-            fontSize: 12,
-          }}
-        >
+        <div className="ms-publisher-row">
           <PwdsPublisherLogo height={20} />
           <span>Published by ProWebDevSolutions</span>
         </div>
       </div>
-    </div>
+    </ModalDialogShell>
   );
 }

@@ -6,7 +6,7 @@ export function MediaStrikeBrandMark({ className = 'ms-brand-logo' }: { classNam
   return (
     <img
       src={mediaStrikeLogoUrl}
-      alt="MediaStrike geometric playback mark"
+      alt="MediaStrike logo"
       className={className}
       draggable={false}
     />
@@ -17,7 +17,7 @@ export function PwdsPublisherLogo({ height = 22 }: { height?: number }) {
   return (
     <img
       src={pwdsOrangeLogoUrl}
-      alt="Published by PWDS"
+      alt="Published by ProWebDevSolutions"
       style={{ height, width: 'auto', display: 'block' }}
       draggable={false}
     />
@@ -75,33 +75,47 @@ export const IconNext = ({ size = 15 }: IconProps) =>
     </>,
   );
 
-export const IconStepBack = ({ size = 15 }: IconProps) =>
+/** Clear -5s circular rewind icon with crisp vector "5" numeral */
+export const IconStepBack = ({ size = 16 }: IconProps) =>
   baseSvg(
     size,
     <>
-      <path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" />
-      <path d="M3 3v5h5" />
-      <path d="M12 8v4l2.4 1.6" />
+      <path d="M3.2 12a8.8 8.8 0 1 0 8.8-8.8 9.2 9.2 0 0 0-6.3 2.5L3.2 8.2" />
+      <path d="M3.2 3.5v4.7h4.7" />
+      <path d="M14.2 9.6h-3.6l-.4 2.7c.5-.3 1.1-.5 1.8-.5 1.4 0 2.4.8 2.4 2.1s-1 2.2-2.5 2.2c-1 0-1.9-.4-2.3-1" />
     </>,
   );
 
-export const IconStepForward = ({ size = 15 }: IconProps) =>
+/** Clear +5s circular forward icon with crisp vector "5" numeral */
+export const IconStepForward = ({ size = 16 }: IconProps) =>
   baseSvg(
     size,
     <>
-      <path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8" />
-      <path d="M21 3v5h-5" />
-      <path d="M12 8v4l2.4 1.6" />
+      <path d="M20.8 12a8.8 8.8 0 1 1-8.8-8.8c2.4 0 4.6.9 6.3 2.5l2.5 2.5" />
+      <path d="M20.8 3.5v4.7h-4.7" />
+      <path d="M14.2 9.6h-3.6l-.4 2.7c.5-.3 1.1-.5 1.8-.5 1.4 0 2.4.8 2.4 2.1s-1 2.2-2.5 2.2c-1 0-1.9-.4-2.3-1" />
     </>,
   );
 
+/** Unmistakable +1 single-frame step icon: film frame bracket + step arrow */
 export const IconFrameStep = ({ size = 15 }: IconProps) =>
   baseSvg(
     size,
     <>
-      <polygon points="5 6 13 12 5 18 5 6" />
-      <line x1="16" y1="6" x2="16" y2="18" />
-      <line x1="19.5" y1="6" x2="19.5" y2="18" />
+      <line x1="5" y1="5" x2="5" y2="19" />
+      <polygon points="9 6 17 12 9 18 9 6" />
+      <line x1="20" y1="5" x2="20" y2="19" />
+    </>,
+  );
+
+/** -1 single-frame step backward icon */
+export const IconFrameStepBack = ({ size = 15 }: IconProps) =>
+  baseSvg(
+    size,
+    <>
+      <line x1="4" y1="5" x2="4" y2="19" />
+      <polygon points="15 6 7 12 15 18 15 6" />
+      <line x1="19" y1="5" x2="19" y2="19" />
     </>,
   );
 
@@ -310,5 +324,21 @@ export const IconTrash = ({ size = 14 }: IconProps) =>
       <path d="M3 6h18" />
       <path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6" />
       <path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2" />
+    </>,
+  );
+
+export const IconCheck = ({ size = 13 }: IconProps) =>
+  baseSvg(size, <path d="M20 6 9 17l-5-5" />);
+
+export const IconGrip = ({ size = 13 }: IconProps) =>
+  baseSvg(
+    size,
+    <>
+      <circle cx="9" cy="6" r="1" fill="currentColor" stroke="none" />
+      <circle cx="15" cy="6" r="1" fill="currentColor" stroke="none" />
+      <circle cx="9" cy="12" r="1" fill="currentColor" stroke="none" />
+      <circle cx="15" cy="12" r="1" fill="currentColor" stroke="none" />
+      <circle cx="9" cy="18" r="1" fill="currentColor" stroke="none" />
+      <circle cx="15" cy="18" r="1" fill="currentColor" stroke="none" />
     </>,
   );

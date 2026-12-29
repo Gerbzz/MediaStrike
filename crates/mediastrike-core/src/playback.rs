@@ -7,11 +7,17 @@ pub const PLAYBACK_SPEEDS: [f64; 4] = [0.5, 1.0, 1.5, 2.0];
 pub const STUDIO_SPEEDS: [f64; 6] = [0.5, 0.75, 1.0, 1.25, 1.5, 2.0];
 
 pub fn next_speed(rate: f64) -> f64 {
-    let index = PLAYBACK_SPEEDS
+    if let Some(index) = STUDIO_SPEEDS
         .iter()
         .position(|candidate| (*candidate - rate).abs() < 0.001)
-        .unwrap_or(1);
-    PLAYBACK_SPEEDS[(index + 1) % PLAYBACK_SPEEDS.len()]
+    {
+        return STUDIO_SPEEDS[(index + 1) % STUDIO_SPEEDS.len()];
+    }
+    STUDIO_SPEEDS
+        .iter()
+        .copied()
+        .find(|candidate| *candidate > rate + 0.001)
+        .unwrap_or(STUDIO_SPEEDS[0])
 }
 
 pub fn validate_rate(rate: f64) -> Result<(), String> {
@@ -93,25 +99,19 @@ pub struct LaunchArgs {
     pub media_paths: Vec<PathBuf>,
     pub subtitle_path: Option<PathBuf>,
     pub focus_view: bool,
-    pub capture_path: Option<PathBuf>,
 }
 
 pub fn parse_launch_args(args: impl IntoIterator<Item = OsString>) -> Result<LaunchArgs, String> {
-    let mut args = args.into_iter().peekable();
+    let mut args = args.into_iter();
     let mut media_paths = Vec::new();
     let mut subtitle_path = None;
     let mut focus_view = false;
-    let mut capture_path = None;
     while let Some(arg) = args.next() {
         if arg == "--subtitle" {
             let Some(path) = args.next() else {
                 return Err("--subtitle requires a local .srt or .vtt file".to_owned());
             };
-            if subtitle_path.is_some()
-                || path == "--capture"
-                || path == "--subtitle"
-                || path == "--focus-view"
-            {
+            if subtitle_path.is_some() || path == "--subtitle" || path == "--focus-view" {
                 return Err("Pass exactly one subtitle file to --subtitle".to_owned());
             }
             subtitle_path = Some(PathBuf::from(path));
@@ -120,18 +120,8 @@ pub fn parse_launch_args(args: impl IntoIterator<Item = OsString>) -> Result<Lau
                 return Err("Pass --focus-view only once".to_owned());
             }
             focus_view = true;
-        } else if arg == "--capture" {
-            let Some(output) = args.next() else {
-                return Err("--capture requires a new PNG path".to_owned());
-            };
-            if media_paths.is_empty() || args.peek().is_some() {
-                return Err("--capture must follow one or more media files".to_owned());
-            }
-            let path = PathBuf::from(output);
-            if path.extension().is_none_or(|ext| ext != "png") {
-                return Err("Capture path must end in .png".to_owned());
-            }
-            capture_path = Some(path);
+        } else if arg.to_string_lossy().starts_with("--") {
+            return Err(format!("Unknown launch option: {}", arg.to_string_lossy()));
         } else {
             media_paths.push(PathBuf::from(arg));
             if media_paths.len() > MAX_QUEUE_ITEMS {
@@ -149,7 +139,6 @@ pub fn parse_launch_args(args: impl IntoIterator<Item = OsString>) -> Result<Lau
         media_paths,
         subtitle_path,
         focus_view,
-        capture_path,
     })
 }
 
@@ -190,10 +179,13 @@ mod tests {
 
     #[test]
     fn speed_presets_cycle_within_supported_range() {
-        assert_eq!(next_speed(1.0), 1.5);
+        assert_eq!(next_speed(0.5), 0.75);
+        assert_eq!(next_speed(0.75), 1.0);
+        assert_eq!(next_speed(1.0), 1.25);
+        assert_eq!(next_speed(1.25), 1.5);
         assert_eq!(next_speed(1.5), 2.0);
         assert_eq!(next_speed(2.0), 0.5);
-        assert_eq!(next_speed(0.5), 1.0);
+        assert_eq!(next_speed(1.1), 1.25);
         assert!(validate_rate(0.0).is_err());
         assert!(validate_rate(1.25).is_ok());
     }
@@ -216,33 +208,26 @@ mod tests {
     }
 
     #[test]
-    fn accepts_multiple_local_files_before_capture_option() {
-        let args = ["first.avi", "second.avi", "--capture", "new.png"]
+    fn accepts_multiple_local_files_and_rejects_unknown_flags() {
+        let args = ["first.mp4", "second.webm"]
             .into_iter()
             .map(OsString::from);
         let parsed = parse_launch_args(args).expect("valid multi-file launch");
         assert_eq!(
             parsed.media_paths,
-            [PathBuf::from("first.avi"), PathBuf::from("second.avi")]
+            [PathBuf::from("first.mp4"), PathBuf::from("second.webm")]
         );
-        assert_eq!(parsed.capture_path, Some(PathBuf::from("new.png")));
         assert_eq!(parsed.subtitle_path, None);
         assert!(
-            parse_launch_args([OsString::from("--capture"), OsString::from("new.png")]).is_err()
+            parse_launch_args([OsString::from("first.mp4"), OsString::from("--capture")]).is_err()
         );
     }
 
     #[test]
-    fn accepts_one_external_subtitle_before_capture() {
-        let args = [
-            "first.avi",
-            "--subtitle",
-            "captions.srt",
-            "--capture",
-            "new.png",
-        ]
-        .into_iter()
-        .map(OsString::from);
+    fn accepts_one_external_subtitle_with_media() {
+        let args = ["first.mp4", "--subtitle", "captions.srt"]
+            .into_iter()
+            .map(OsString::from);
         let parsed = parse_launch_args(args).expect("valid subtitle launch");
         assert_eq!(parsed.subtitle_path, Some(PathBuf::from("captions.srt")));
         assert!(
@@ -253,17 +238,16 @@ mod tests {
 
     #[test]
     fn focus_view_launch_keeps_the_media_list_intact() {
-        let args = ["first.avi", "--focus-view", "--capture", "focus.png"]
+        let args = ["first.mp4", "--focus-view"]
             .into_iter()
             .map(OsString::from);
-        let parsed = parse_launch_args(args).expect("valid focus-view capture launch");
-        assert_eq!(parsed.media_paths, [PathBuf::from("first.avi")]);
-        assert_eq!(parsed.capture_path, Some(PathBuf::from("focus.png")));
+        let parsed = parse_launch_args(args).expect("valid focus-view launch");
+        assert_eq!(parsed.media_paths, [PathBuf::from("first.mp4")]);
         assert!(parsed.focus_view);
         assert!(parse_launch_args([OsString::from("--focus-view")]).is_err());
         assert!(
             parse_launch_args([
-                OsString::from("first.avi"),
+                OsString::from("first.mp4"),
                 OsString::from("--focus-view"),
                 OsString::from("--focus-view"),
             ])

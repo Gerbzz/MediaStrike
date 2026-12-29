@@ -59,7 +59,7 @@
     <td width="50%" valign="top">
       <a href="docs/assets/mediastrike-audio-stage.png"><img src="docs/assets/mediastrike-audio-stage.png" width="100%" alt="MediaStrike audio screening stage with live 24-band audio spectrum and session queue" /></a>
       <br/><strong>Audio screening stage</strong><br/>
-      Play <code>FLAC</code>, <code>WAV</code>, <code>MP3</code>, <code>M4A</code>, <code>AAC</code>, <code>OGG</code>, <code>OPUS</code>, and <code>AIFF</code> tracks with a live 24-band spectrum display inside your mixed session queue.
+      Play <code>FLAC</code>, <code>WAV</code>, <code>MP3</code>, <code>M4A</code>, <code>AAC</code>, <code>OGG</code>, and <code>OPUS</code> tracks with a real Web Audio 24-band FFT spectrum display inside your mixed session queue.
     </td>
     <td width="50%" valign="top">
       <a href="docs/assets/mediastrike-shortcuts.png"><img src="docs/assets/mediastrike-shortcuts.png" width="100%" alt="MediaStrike Keyboard Shortcuts modal showing grouped studio hotkeys" /></a>

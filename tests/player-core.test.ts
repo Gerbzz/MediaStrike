@@ -146,11 +146,14 @@ describe('SRT & WebVTT subtitle parser and sync offset', () => {
 });
 
 describe('Playback speed presets, A-B loop, media extensions, and shortcut focus guard', () => {
-  it('cycles playback speed presets within [0.5, 2.0]', () => {
-    assert.equal(nextSpeed(1.0), 1.5);
+  it('cycles all studio playback speed presets monotonically within [0.5, 2.0]', () => {
+    assert.equal(nextSpeed(0.5), 0.75);
+    assert.equal(nextSpeed(0.75), 1.0);
+    assert.equal(nextSpeed(1.0), 1.25);
+    assert.equal(nextSpeed(1.25), 1.5);
     assert.equal(nextSpeed(1.5), 2.0);
     assert.equal(nextSpeed(2.0), 0.5);
-    assert.equal(nextSpeed(0.5), 1.0);
+    assert.equal(nextSpeed(1.1), 1.25);
     assert.equal(validateRate(1.25), 1.25);
     assert.throws(() => validateRate(0), /between 0.5× and 2×/);
   });
@@ -173,6 +176,7 @@ describe('Playback speed presets, A-B loop, media extensions, and shortcut focus
     assert.equal(isMediaFilename('voice_comm.OPUS'), true);
     assert.equal(isAudioOnlyFilename('voice_comm.OPUS'), true);
     assert.equal(isAudioOnlyFilename('round12_pov.MP4'), false);
+    assert.equal(isMediaFilename('legacy_divx.avi'), false);
     assert.equal(isMediaFilename('malware.exe'), false);
 
     assert.equal(shouldSuppressPlayerShortcuts('INPUT', false), true);
@@ -217,17 +221,24 @@ describe('PWDS Dark-Studio WCAG AA contrast & strike-app.json launcher contract'
 
     const bgBase = token('--ms-bg-base');
     const bgPanel = token('--ms-bg-panel');
+    const bgChrome = token('--ms-bg-chrome');
+    const bgDisabled = token('--ms-bg-disabled');
+    const border = token('--ms-border');
     const accent = token('--ms-accent');
     const onAccent = token('--ms-on-accent');
     const textPrimary = token('--ms-text-primary');
     const textSecondary = token('--ms-text-secondary');
     const textMuted = token('--ms-text-muted');
+    const textDisabled = token('--ms-text-disabled');
 
     assert.ok(contrastRatio(textPrimary, bgBase) >= 12.0);
     assert.ok(contrastRatio(textSecondary, bgPanel) >= 6.0);
     assert.ok(contrastRatio(textMuted, bgBase) >= 4.5);
     assert.ok(contrastRatio(textMuted, bgPanel) >= 4.5);
+    assert.ok(contrastRatio(textDisabled, bgDisabled) >= 4.5);
     assert.ok(contrastRatio(onAccent, accent) >= 6.5);
+    assert.ok(contrastRatio(border, bgChrome) >= 1.35);
+    assert.ok(contrastRatio(border, bgPanel) >= 1.30);
   });
 
   it('ships valid strike-app.json and release-windows.yml metadata', () => {

@@ -1,0 +1,927 @@
+/**
+ * MediaStrike Automated End-to-End Smoke Test Suite
+ *
+ * Exercises real Vite production bundle in headless Chromium via playwright-core
+ * against freshly generated synthetic MP4, WAV (signal + silence), SRT, and VTT fixtures:
+ *   1. Cold launch empty state, honest format badges (no AVI), min-viewport 880x560 layout clamp, keyboard splitters
+ *   2. Video + audio playback, timecode/remaining toggle, honest Inspector telemetry (no fabricated GPU lie, real file size),
+ *      and REAL Web Audio API AnalyserNode 24-band FFT spectrum (signal > 0, paused = 0, silence = 0)
+ *   3. Drag-and-drop round-trip for media + .srt + unsupported file error recovery
+ *   4. Session queue lifecycle: multi-file add, filter/clear, select, reorder, remove, repeat off/all/one,
+ *      track-switch subtitle isolation, and confirmed clear-queue reset
+ *   5. Subtitles lifecycle: .srt & .vtt cue rendering anchored inside video frame, ±0.1s sync offset parity
+ *      between Inspector & Captions popover, C toggle, malformed file recovery
+ *   6. Review tooling: A-B loop wrap, mouse + keyboard + clickable timeline diamond bookmarks, +/-1 frame step,
+ *      monotonic studio speed cycling (0.5x..2.0x)
+ *   7. Keyboard accessibility & modal isolation: ScrubTimeline single ±5s seek (no double-seek), ARIA menu
+ *      Arrow/Escape/focus-return, native <dialog> Shortcuts & About modal isolation, input shortcut suppression
+ *   8. Focus view (button / Escape / F11) & session preference persistence round-trip across reload
+ */
+
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import fs from 'node:fs';
+import http from 'node:http';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { chromium } from 'playwright-core';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const REPO_ROOT = path.resolve(__dirname, '..');
+const DIST_DIR = path.join(REPO_ROOT, 'dist');
+
+const MIME_TYPES = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'application/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.ico': 'image/x-icon',
+  '.woff2': 'font/woff2',
+  '.mp4': 'video/mp4',
+  '.webm': 'video/webm',
+  '.wav': 'audio/wav',
+  '.srt': 'text/plain; charset=utf-8',
+  '.vtt': 'text/vtt; charset=utf-8',
+  '.txt': 'text/plain; charset=utf-8',
+};
+
+function resolveBrowserExecutable() {
+  const candidates = [];
+  try {
+    const pwDefault = chromium.executablePath();
+    if (pwDefault) candidates.push(pwDefault);
+  } catch {
+    // Ignore
+  }
+
+  const localAppData = process.env.LOCALAPPDATA;
+  if (localAppData) {
+    const pwDir = path.join(localAppData, 'ms-playwright');
+    if (fs.existsSync(pwDir)) {
+      const dirs = fs
+        .readdirSync(pwDir)
+        .filter((d) => d.startsWith('chromium-'))
+        .sort()
+        .reverse();
+      for (const dir of dirs) {
+        candidates.push(path.join(pwDir, dir, 'chrome-win64', 'chrome.exe'));
+        candidates.push(path.join(pwDir, dir, 'chrome-win', 'chrome.exe'));
+      }
+    }
+  }
+
+  candidates.push(
+    'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',
+    'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe',
+  );
+
+  for (const exe of candidates) {
+    if (exe && fs.existsSync(exe)) return exe;
+  }
+  throw new Error(
+    `No Chromium/Chrome/Edge executable found. Checked:\n${candidates.join('\n')}`,
+  );
+}
+
+/** Synthesize a real PCM 16-bit stereo WAV buffer in pure Node.js */
+function buildWavBuffer({ durationSecs, sampleRate = 48000, freqs = [], amplitude = 0.45 }) {
+  const numChannels = 2;
+  const bitsPerSample = 16;
+  const numSamples = Math.floor(durationSecs * sampleRate);
+  const blockAlign = (numChannels * bitsPerSample) / 8;
+  const byteRate = sampleRate * blockAlign;
+  const dataSize = numSamples * blockAlign;
+  const buf = Buffer.alloc(44 + dataSize);
+
+  buf.write('RIFF', 0);
+  buf.writeUInt32LE(36 + dataSize, 4);
+  buf.write('WAVE', 8);
+  buf.write('fmt ', 12);
+  buf.writeUInt32LE(16, 16);
+  buf.writeUInt16LE(1, 20); // PCM
+  buf.writeUInt16LE(numChannels, 22);
+  buf.writeUInt32LE(sampleRate, 24);
+  buf.writeUInt32LE(byteRate, 28);
+  buf.writeUInt16LE(blockAlign, 32);
+  buf.writeUInt16LE(bitsPerSample, 34);
+  buf.write('data', 36);
+  buf.writeUInt32LE(dataSize, 40);
+
+  if (freqs.length > 0 && amplitude > 0) {
+    const scale = amplitude / freqs.length;
+    for (let i = 0; i < numSamples; i++) {
+      const t = i / sampleRate;
+      let sample = 0;
+      for (const f of freqs) {
+        sample += Math.sin(2 * Math.PI * f * t) * scale;
+      }
+      const int16 = Math.max(-32767, Math.min(32767, Math.round(sample * 32767)));
+      const offset = 44 + i * blockAlign;
+      buf.writeInt16LE(int16, offset);
+      buf.writeInt16LE(int16, offset + 2);
+    }
+  }
+  return buf;
+}
+
+function generateFixtures(fixtureDir) {
+  fs.mkdirSync(fixtureDir, { recursive: true });
+
+  const alphaMp4 = path.join(fixtureDir, 'studio-reel-1080p.mp4');
+  const betaMp4 = path.join(fixtureDir, 'interview-cut-02.mp4');
+  const toneWav = path.join(fixtureDir, 'master-mix-24bit.wav');
+  const silenceWav = path.join(fixtureDir, 'digital-silence.wav');
+  const validSrt = path.join(fixtureDir, 'screening-notes.srt');
+  const validVtt = path.join(fixtureDir, 'alt-captions.vtt');
+  const brokenSrt = path.join(fixtureDir, 'broken-captions.srt');
+  const unsupportedTxt = path.join(fixtureDir, 'readme-notes.txt');
+
+  // Generate 12s 1280x720 MP4 (clip alpha) and 4s 1280x720 MP4 (clip beta) via ffmpeg
+  execFileSync(
+    'ffmpeg',
+    [
+      '-y',
+      '-v', 'error',
+      '-f', 'lavfi', '-i', 'testsrc2=size=1280x720:rate=24:duration=12',
+      '-f', 'lavfi', '-i', 'sine=frequency=440:sample_rate=48000:duration=12',
+      '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p',
+      '-c:a', 'aac', '-b:a', '96k',
+      '-movflags', '+faststart',
+      alphaMp4,
+    ],
+    { stdio: 'pipe' },
+  );
+
+  execFileSync(
+    'ffmpeg',
+    [
+      '-y',
+      '-v', 'error',
+      '-f', 'lavfi', '-i', 'smptebars=size=1280x720:rate=24:duration=4',
+      '-f', 'lavfi', '-i', 'sine=frequency=660:sample_rate=48000:duration=4',
+      '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p',
+      '-c:a', 'aac', '-b:a', '96k',
+      '-movflags', '+faststart',
+      betaMp4,
+    ],
+    { stdio: 'pipe' },
+  );
+
+  fs.writeFileSync(
+    toneWav,
+    buildWavBuffer({ durationSecs: 5, freqs: [220, 440, 880, 1760, 3520], amplitude: 0.65 }),
+  );
+  fs.writeFileSync(
+    silenceWav,
+    buildWavBuffer({ durationSecs: 3, freqs: [], amplitude: 0 }),
+  );
+
+  fs.writeFileSync(
+    validSrt,
+    [
+      '1',
+      '00:00:00,500 --> 00:00:02,500',
+      'Color grade pass 02 — optical screening locked at 24 fps.',
+      '',
+      '2',
+      '00:00:03,000 --> 00:00:11,500',
+      'Cue two verified across precision scrub timeline.',
+      '',
+    ].join('\r\n'),
+    'utf8',
+  );
+
+  fs.writeFileSync(
+    validVtt,
+    [
+      'WEBVTT',
+      '',
+      '1',
+      '00:00:00.200 --> 00:00:11.000',
+      'WebVTT secondary caption track active.',
+      '',
+    ].join('\n'),
+    'utf8',
+  );
+
+  fs.writeFileSync(brokenSrt, 'this is not a valid subtitle file at all\n', 'utf8');
+  fs.writeFileSync(unsupportedTxt, 'unsupported plain text file\n', 'utf8');
+
+  return { alphaMp4, betaMp4, toneWav, silenceWav, validSrt, validVtt, brokenSrt, unsupportedTxt };
+}
+
+/** Static + HTTP Range-capable server serving `dist/` and `/fixtures/*` */
+function startServer(distDir, fixtureDir) {
+  return new Promise((resolve) => {
+    const server = http.createServer((req, res) => {
+      const reqUrl = new URL(req.url || '/', 'http://127.0.0.1');
+      let filePath;
+      if (reqUrl.pathname.startsWith('/fixtures/')) {
+        const rel = decodeURIComponent(reqUrl.pathname.slice('/fixtures/'.length));
+        filePath = path.join(fixtureDir, path.basename(rel));
+      } else {
+        const rel = reqUrl.pathname === '/' ? 'index.html' : reqUrl.pathname.replace(/^\/+/, '');
+        filePath = path.join(distDir, rel);
+      }
+
+      if (!fs.existsSync(filePath) || !fs.statSync(filePath).isFile()) {
+        res.writeHead(404);
+        res.end('Not found');
+        return;
+      }
+
+      const stat = fs.statSync(filePath);
+      const ext = path.extname(filePath).toLowerCase();
+      const contentType = MIME_TYPES[ext] || 'application/octet-stream';
+
+      if (req.method === 'HEAD') {
+        res.writeHead(200, {
+          'Content-Type': contentType,
+          'Content-Length': stat.size,
+          'Accept-Ranges': 'bytes',
+        });
+        res.end();
+        return;
+      }
+
+      const range = req.headers.range;
+      if (range) {
+        const match = range.match(/bytes=(\d+)-(\d*)/);
+        if (match) {
+          const start = Number(match[1]);
+          const end = match[2] ? Math.min(stat.size - 1, Number(match[2])) : stat.size - 1;
+          res.writeHead(206, {
+            'Content-Range': `bytes ${start}-${end}/${stat.size}`,
+            'Accept-Ranges': 'bytes',
+            'Content-Length': end - start + 1,
+            'Content-Type': contentType,
+          });
+          fs.createReadStream(filePath, { start, end }).pipe(res);
+          return;
+        }
+      }
+
+      res.writeHead(200, {
+        'Content-Type': contentType,
+        'Content-Length': stat.size,
+        'Accept-Ranges': 'bytes',
+      });
+      fs.createReadStream(filePath).pipe(res);
+    });
+
+    server.listen(0, '127.0.0.1', () => {
+      const addr = server.address();
+      resolve({ server, baseUrl: `http://127.0.0.1:${addr.port}` });
+    });
+  });
+}
+
+async function runTests() {
+  if (!fs.existsSync(path.join(DIST_DIR, 'index.html'))) {
+    throw new Error('dist/index.html missing — run `npm run build` before `npm run test:e2e`.');
+  }
+
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mediastrike-e2e-'));
+  const fixtures = generateFixtures(tmpDir);
+  const { server, baseUrl } = await startServer(DIST_DIR, tmpDir);
+  const executablePath = resolveBrowserExecutable();
+
+  let browser;
+  const results = [];
+
+  async function step(name, fn) {
+    const t0 = Date.now();
+    await fn();
+    const dt = Date.now() - t0;
+    results.push({ name, ms: dt });
+    console.log(`  PASS  ${name} (${dt}ms)`);
+  }
+
+  try {
+    browser = await chromium.launch({
+      executablePath,
+      headless: true,
+      args: [
+        '--autoplay-policy=no-user-gesture-required',
+        '--use-fake-ui-for-media-stream',
+        '--mute-audio',
+      ],
+    });
+
+    const context = await browser.newContext({ viewport: { width: 1340, height: 820 } });
+    const page = await context.newPage();
+
+    const consoleErrors = [];
+    const pageErrors = [];
+    page.on('console', (msg) => {
+      if (msg.type() === 'error') consoleErrors.push(msg.text());
+    });
+    page.on('pageerror', (err) => {
+      pageErrors.push(err.message || String(err));
+    });
+
+    // -------------------------------------------------------------------------
+    // FLOW 1: Cold launch, honest format badges, responsive 880x560 layout clamp & splitters
+    // -------------------------------------------------------------------------
+    await step('1. Cold launch empty state, honest formats (no AVI), and 880x560 responsive clamp', async () => {
+      await page.goto(baseUrl, { waitUntil: 'networkidle' });
+      await page.waitForSelector('.ms-empty-card');
+
+      // Cold startup auto-collapses empty drawers (no 7x CTA clutter)
+      const sidePanels = await page.locator('.ms-side-panel').count();
+      assert.equal(sidePanels, 0, 'Expected empty drawers to start collapsed on clean cold launch');
+
+      // Honest format strip: no AVI badge!
+      const badges = await page.locator('.ms-format-strip .ms-badge').allTextContents();
+      assert.ok(badges.includes('MP4') && badges.includes('WebM') && badges.includes('WAV'));
+      assert.equal(badges.includes('AVI'), false, 'AVI must not be advertised without native demux');
+
+      // Verify zero duplicate Focus button in topbar
+      const topbarFocus = await page.locator('.ms-topbar button:has-text("Focus")').count();
+      assert.equal(topbarFocus, 0, 'Duplicate topbar Focus button must be removed');
+
+      // Check responsive min-viewport 880x560 with BOTH drawers open
+      await page.setViewportSize({ width: 880, height: 560 });
+      await page.locator('.ms-topbar button:has-text("Browser")').click();
+      await page.locator('.ms-topbar button:has-text("Queue")').click();
+      await page.waitForSelector('aside[aria-label="Local folder browser"]');
+      await page.waitForSelector('aside[aria-label="Session queue"]');
+
+      const stageBox = await page.locator('main.ms-stage').boundingBox();
+      assert.ok(stageBox && stageBox.width >= 355, `Expected center stage >= 355px at 880x560, got ${stageBox?.width}`);
+      const overflowX = await page.evaluate(
+        () => document.documentElement.scrollWidth > window.innerWidth,
+      );
+      assert.equal(overflowX, false, 'No horizontal overflow allowed at 880x560');
+
+      // Keyboard-accessible splitter test
+      await page.setViewportSize({ width: 1340, height: 820 });
+      await page.waitForFunction(() => window.innerWidth === 1340);
+      await page.waitForTimeout(50);
+      const leftPanel = page.locator('aside[aria-label="Local folder browser"]');
+      const beforeW = (await leftPanel.boundingBox()).width;
+      const leftSplitter = page.locator('[aria-label="Resize left studio drawer"]');
+      await leftSplitter.focus();
+      await page.keyboard.press('ArrowRight');
+      const afterW = (await leftPanel.boundingBox()).width;
+      assert.ok(afterW > beforeW, `Expected keyboard splitter resize to grow drawer (${beforeW} -> ${afterW})`);
+      await page.keyboard.press('Home');
+      const resetW = (await leftPanel.boundingBox()).width;
+      assert.equal(Math.round(resetW), 280, 'Home key on splitter should reset default width');
+
+      // Close drawers cleanly
+      await page.locator('.ms-topbar button:has-text("Browser")').click();
+      await page.locator('.ms-topbar button:has-text("Queue")').click();
+    });
+
+    // -------------------------------------------------------------------------
+    // FLOW 2: Video playback, timecode/remaining toggle, honest telemetry, & REAL Web Audio spectrum
+    // -------------------------------------------------------------------------
+    await step('2. Video playback, timecode toggle, honest Inspector telemetry, & real Web Audio FFT spectrum', async () => {
+      await page.goto(
+        `${baseUrl}/?src=${encodeURIComponent('/fixtures/studio-reel-1080p.mp4')}`,
+        { waitUntil: 'networkidle' },
+      );
+
+      // Wait for video metadata + real decoded dimensions
+      await page.waitForFunction(() => {
+        const v = document.querySelector('video');
+        return v && v.readyState >= 2 && v.videoWidth === 1280 && v.videoHeight === 720 && v.duration > 10;
+      });
+
+      // Dynamic window/document title updates with active filename
+      assert.equal(await page.title(), 'studio-reel-1080p.mp4 — MediaStrike');
+
+      // Open Inspector and verify honest telemetry (NO "Hardware GPU decode" fabrication & real Size!)
+      await page.locator('.ms-topbar button:has-text("Inspector")').click();
+      await page.waitForSelector('aside[aria-label="Stream inspector and marks"]');
+      await page.waitForFunction(() => {
+        const vals = Array.from(document.querySelectorAll('.ms-kv-val')).map((el) => el.textContent?.trim());
+        return vals.some((v) => v && (v.includes('KB') || v.includes('MB')));
+      });
+
+      const inspectorText = await page.locator('aside[aria-label="Stream inspector and marks"]').innerText();
+      assert.equal(
+        inspectorText.includes('Hardware GPU decode'),
+        false,
+        'Inspector must NEVER fabricate "Hardware GPU decode" when ffprobe is unavailable',
+      );
+      assert.ok(inspectorText.includes('1280 × 720'), 'Inspector should display actual decoded resolution');
+      assert.ok(inspectorText.includes('studio-reel-1080p.mp4'), 'Inspector should display full filename');
+
+      // Ensure playback progresses and timecode remaining toggle works
+      const playBtn = page.locator('.ms-play-hero');
+      const isPaused = await page.evaluate(() => document.querySelector('video')?.paused);
+      if (isPaused) {
+        await playBtn.click();
+      }
+      await page.waitForFunction(() => (document.querySelector('video')?.currentTime ?? 0) > 0.35);
+
+      const tcBtn = page.locator('.ms-timecode-btn');
+      const totalLabel = await tcBtn.innerText();
+      assert.ok(totalLabel.includes('0:12'), `Expected total duration 0:12, got: ${totalLabel}`);
+      await tcBtn.click();
+      const remLabel = await tcBtn.innerText();
+      assert.ok(remLabel.includes('−'), `Expected remaining-time minus prefix, got: ${remLabel}`);
+      await tcBtn.click();
+
+      // Verify REAL Web Audio AnalyserNode FFT spectrum on audible WAV vs paused vs silent WAV
+      await page.goto(
+        `${baseUrl}/?src=${encodeURIComponent('/fixtures/master-mix-24bit.wav')}`,
+        { waitUntil: 'networkidle' },
+      );
+      await page.waitForSelector('.ms-audio-stage');
+      await page.waitForFunction(() => {
+        const v = document.querySelector('video');
+        return v && v.readyState >= 2 && v.duration > 3;
+      });
+      if (await page.evaluate(() => document.querySelector('video')?.paused)) {
+        await page.locator('.ms-play-hero').click();
+      }
+
+      // Wait for real non-zero FFT energy from the 220..3520 Hz WAV chord
+      await page.waitForFunction(() => {
+        const el = document.querySelector('.ms-spectrum-bars');
+        return el && Number(el.getAttribute('data-spectrum-energy') || '0') > 0;
+      }, { timeout: 5000 });
+      const liveEnergy = Number(
+        await page.locator('.ms-spectrum-bars').getAttribute('data-spectrum-energy'),
+      );
+      assert.ok(liveEnergy > 0, `Expected real non-zero FFT spectrum energy on tone WAV, got ${liveEnergy}`);
+
+      // Pause and verify spectrum drops honestly to 0 (no fake wave motion!)
+      await page.locator('.ms-play-hero').click();
+      await page.waitForFunction(() => {
+        const el = document.querySelector('.ms-spectrum-bars');
+        return el && el.getAttribute('data-spectrum-energy') === '0';
+      });
+      const pausedBarHeights = await page
+        .locator('.ms-spectrum-bar')
+        .evaluateAll((els) => els.map((e) => e.style.height));
+      assert.ok(
+        pausedBarHeights.every((h) => h === '4px'),
+        `Paused spectrum bars must settle flat at 4px, got: ${pausedBarHeights.slice(0, 5)}`,
+      );
+
+      // Load digital silence WAV and verify FFT stays at 0 while actively playing!
+      await page.goto(
+        `${baseUrl}/?src=${encodeURIComponent('/fixtures/digital-silence.wav')}`,
+        { waitUntil: 'networkidle' },
+      );
+      await page.waitForSelector('.ms-audio-stage');
+      if (await page.evaluate(() => document.querySelector('video')?.paused)) {
+        await page.locator('.ms-play-hero').click();
+      }
+      await page.waitForTimeout(350);
+      const silentEnergy = Number(
+        await page.locator('.ms-spectrum-bars').getAttribute('data-spectrum-energy'),
+      );
+      assert.equal(silentEnergy, 0, `Digital silence WAV must produce 0 spectrum energy, got ${silentEnergy}`);
+    });
+
+    // -------------------------------------------------------------------------
+    // FLOW 3: Browser drag-and-drop round-trip (media + .srt + unsupported error recovery)
+    // -------------------------------------------------------------------------
+    await step('3. Drag-and-drop round-trip (media, .srt captions, and unsupported file recovery)', async () => {
+      await page.goto(baseUrl, { waitUntil: 'networkidle' });
+      const mp4Bytes = Array.from(fs.readFileSync(fixtures.betaMp4));
+      const srtText = fs.readFileSync(fixtures.validSrt, 'utf8');
+
+      // Drop valid MP4 onto app
+      await page.evaluate(
+        ({ bytes, name }) => {
+          const dt = new DataTransfer();
+          dt.items.add(new File([new Uint8Array(bytes)], name, { type: 'video/mp4' }));
+          const target = document.querySelector('.ms-app');
+          target.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: dt }));
+        },
+        { bytes: mp4Bytes, name: 'interview-cut-02.mp4' },
+      );
+
+      await page.waitForFunction(() => document.title === 'interview-cut-02.mp4 — MediaStrike');
+
+      // Drop valid SRT onto active video
+      await page.evaluate(
+        ({ text, name }) => {
+          const dt = new DataTransfer();
+          dt.items.add(new File([text], name, { type: 'text/plain' }));
+          const target = document.querySelector('.ms-app');
+          target.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: dt }));
+        },
+        { text: srtText, name: 'screening-notes.srt' },
+      );
+
+      await page.waitForSelector('.ms-badge-accent:has-text("screening-notes.srt")');
+
+      // Drop unsupported .txt file -> shows clear error banner WITHOUT breaking playback
+      await page.evaluate(() => {
+        const dt = new DataTransfer();
+        dt.items.add(new File(['hello'], 'readme-notes.txt', { type: 'text/plain' }));
+        const target = document.querySelector('.ms-app');
+        target.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: dt }));
+      });
+
+      await page.waitForSelector('.ms-error-banner[role="alert"]');
+      const errMsg = await page.locator('.ms-error-banner').innerText();
+      assert.ok(errMsg.toLowerCase().includes('unsupported'), `Expected unsupported format error, got: ${errMsg}`);
+      assert.equal(await page.title(), 'interview-cut-02.mp4 — MediaStrike', 'Active track must stay intact after invalid drop');
+      await page.locator('.ms-error-banner button[aria-label="Dismiss message"]').click();
+    });
+
+    // -------------------------------------------------------------------------
+    // FLOW 4: Session queue lifecycle, repeat modes, track-switch subtitle isolation, & confirmed clear
+    // -------------------------------------------------------------------------
+    await step('4. Queue lifecycle, repeat cycling, subtitle track isolation, & confirmed Clear Queue', async () => {
+      await page.goto(baseUrl, { waitUntil: 'networkidle' });
+      await page.evaluate(() => localStorage.clear());
+      await page.reload({ waitUntil: 'networkidle' });
+
+      // Load 3 local files through the real hidden file input
+      const fileInput = page.locator('input[type="file"]:not([webkitdirectory])').first();
+      await fileInput.setInputFiles([fixtures.alphaMp4, fixtures.betaMp4, fixtures.toneWav]);
+      await page.waitForFunction(() => document.title === 'studio-reel-1080p.mp4 — MediaStrike');
+
+      // Open Queue drawer
+      await page.locator('.ms-topbar button:has-text("Queue")').click();
+      await page.waitForSelector('aside[aria-label="Session queue"]');
+      assert.equal(await page.locator('aside[aria-label="Session queue"] .ms-track-item').count(), 3);
+
+      // Verify semantic HTML: zero nested buttons inside interactive roles
+      const nestedInteractive = await page.evaluate(() => {
+        return document.querySelectorAll('[role="button"] button, button button').length;
+      });
+      assert.equal(nestedInteractive, 0, 'Must never nest <button> inside [role="button"] or <button>');
+
+      // Filter queue & clear filter
+      const queueFilter = page.locator('input[aria-label="Filter queue"]');
+      await queueFilter.fill('interview');
+      assert.equal(await page.locator('aside[aria-label="Session queue"] .ms-track-item').count(), 1);
+      await page.locator('button[aria-label="Clear queue filter"]').click();
+      assert.equal(await page.locator('aside[aria-label="Session queue"] .ms-track-item').count(), 3);
+
+      // Load subtitle onto Track 1 + nudge offset +0.2s, then switch to Track 2 -> verify strict isolation!
+      const subInput = page.locator('input[accept=".srt,.vtt"]');
+      await subInput.setInputFiles(fixtures.validSrt);
+      await page.locator('.ms-topbar button:has-text("Inspector")').click();
+      await page.locator('aside[aria-label="Stream inspector and marks"] button:has-text("+0.1s")').click();
+      await page.locator('aside[aria-label="Stream inspector and marks"] button:has-text("+0.1s")').click();
+      assert.ok(
+        (await page.locator('aside[aria-label="Stream inspector and marks"]').innerText()).includes('+0.2s'),
+      );
+
+      // Switch to Track 2 (interview-cut-02.mp4)
+      await page.locator('aside[aria-label="Session queue"] button:has-text("interview-cut-02.mp4")').click();
+      await page.waitForFunction(() => document.title === 'interview-cut-02.mp4 — MediaStrike');
+      const inspAfterSwitch = await page.locator('aside[aria-label="Stream inspector and marks"]').innerText();
+      assert.ok(inspAfterSwitch.includes('+0.0s'), 'Subtitle offset must reset to +0.0s on track switch');
+      assert.equal(
+        inspAfterSwitch.includes('screening-notes.srt'),
+        false,
+        'Track 1 subtitle must NEVER leak onto Track 2',
+      );
+
+      // Verify Captions popover sync buttons are disabled when no subtitle track is active!
+      await page.locator('button.ms-captions-btn').click();
+      const popoverMinusDisabled = await page.locator('.ms-popover button:has-text("−0.1s")').isDisabled();
+      const popoverPlusDisabled = await page.locator('.ms-popover button:has-text("+0.1s")').isDisabled();
+      assert.equal(popoverMinusDisabled, true, 'Popover −0.1s button must be disabled with no active subtitle');
+      assert.equal(popoverPlusDisabled, true, 'Popover +0.1s button must be disabled with no active subtitle');
+      await page.keyboard.press('Escape');
+
+      // Reorder: Move Track 2 (index 1) up to index 0
+      await page.locator('button[aria-label="Move interview-cut-02.mp4 up"]').click();
+      const firstQueueName = await page
+        .locator('aside[aria-label="Session queue"] .ms-track-name')
+        .first()
+        .innerText();
+      assert.equal(firstQueueName, 'interview-cut-02.mp4');
+
+      // Remove 3rd track (master-mix-24bit.wav)
+      await page.locator('button[aria-label="Remove master-mix-24bit.wav from queue"]').click();
+      assert.equal(await page.locator('aside[aria-label="Session queue"] .ms-track-item').count(), 2);
+
+      // Repeat mode cycling via R key & end-of-stream transitions
+      await page.locator('aside[aria-label="Session queue"] button:has-text("studio-reel-1080p.mp4")').click();
+      await page.waitForFunction(() => document.title === 'studio-reel-1080p.mp4 — MediaStrike');
+      await page.keyboard.press('r'); // off -> all
+      assert.ok(await page.locator('button[aria-label="Repeat all"]').isVisible());
+      // Dispatch ended event on last track under Repeat All -> wraps to index 0 (interview-cut-02.mp4)
+      await page.evaluate(() => document.querySelector('video')?.dispatchEvent(new Event('ended')));
+      await page.waitForFunction(() => document.title === 'interview-cut-02.mp4 — MediaStrike');
+
+      await page.keyboard.press('r'); // all -> one
+      assert.ok(await page.locator('button[aria-label="Repeat one"]').isVisible());
+      await page.evaluate(() => {
+        const v = document.querySelector('video');
+        if (v) {
+          v.currentTime = 2;
+          v.dispatchEvent(new Event('ended'));
+        }
+      });
+      await page.waitForFunction(() => (document.querySelector('video')?.currentTime ?? 9) < 0.5);
+      assert.equal(await page.title(), 'interview-cut-02.mp4 — MediaStrike', 'Repeat one stays on current track');
+
+      await page.keyboard.press('r'); // one -> off
+      assert.ok(await page.locator('button[aria-label="Repeat off"]').isVisible());
+
+      // Confirmed Clear Queue (must NOT immediately destroy queue!)
+      await page.locator('button[aria-label="Clear session queue"]').click();
+      await page.waitForSelector('.ms-confirm-bar');
+      assert.equal(await page.locator('aside[aria-label="Session queue"] .ms-track-item').count(), 2);
+      await page.locator('.ms-confirm-bar button:has-text("Cancel")').click();
+      assert.equal(await page.locator('.ms-confirm-bar').count(), 0);
+
+      await page.locator('button[aria-label="Clear session queue"]').click();
+      await page.locator('.ms-confirm-bar button:has-text("Clear queue")').click();
+      await page.waitForSelector('.ms-empty-card');
+      assert.equal(await page.title(), 'MediaStrike');
+    });
+
+    // -------------------------------------------------------------------------
+    // FLOW 5: Subtitle lifecycle (.srt, .vtt, video-anchored cue, ±0.1s sync parity, C toggle, malformed)
+    // -------------------------------------------------------------------------
+    await step('5. Subtitle lifecycle (.srt/.vtt, video-anchored cue, ±0.1s sync parity, C toggle, malformed)', async () => {
+      await page.evaluate(() => localStorage.clear());
+      await page.goto(
+        `${baseUrl}/?src=${encodeURIComponent('/fixtures/studio-reel-1080p.mp4')}&srt=${encodeURIComponent('/fixtures/screening-notes.srt')}`,
+        { waitUntil: 'networkidle' },
+      );
+      await page.waitForFunction(() => {
+        const v = document.querySelector('video');
+        return v && v.readyState >= 2 && v.duration > 10;
+      });
+
+      // Pause & seek to 1.2s -> Cue 1 visible and anchored INSIDE the rendered video frame box!
+      await page.evaluate(() => {
+        const v = document.querySelector('video');
+        if (v) {
+          v.pause();
+          v.currentTime = 1.2;
+          v.dispatchEvent(new Event('timeupdate'));
+        }
+      });
+      await page.waitForSelector('.ms-subtitle-overlay');
+      const cueText = await page.locator('.ms-subtitle-overlay').innerText();
+      assert.ok(cueText.includes('Color grade pass 02'), `Expected Cue 1 text, got: ${cueText}`);
+
+      const videoBox = await page.locator('video.ms-video-el').boundingBox();
+      const subBox = await page.locator('.ms-subtitle-overlay').boundingBox();
+      assert.ok(videoBox && subBox, 'Expected video and subtitle bounding boxes');
+      assert.ok(
+        subBox.y + subBox.height <= videoBox.y + videoBox.height + 2,
+        `Subtitle must stay anchored inside rendered video frame (sub bottom ${subBox.y + subBox.height} <= video bottom ${videoBox.y + videoBox.height})`,
+      );
+
+      // Sync offset parity between Inspector and Captions popover (+0.1s in each = +0.2s)
+      await page.locator('.ms-topbar button:has-text("Inspector")').click();
+      await page.locator('aside[aria-label="Stream inspector and marks"] button:has-text("+0.1s")').click();
+      await page.locator('button.ms-captions-btn').click();
+      await page.locator('.ms-popover button:has-text("+0.1s")').click();
+      assert.ok((await page.locator('.ms-popover-sync').innerText()).includes('+0.2s'));
+      await page.keyboard.press('Escape');
+      assert.ok(
+        (await page.locator('aside[aria-label="Stream inspector and marks"]').innerText()).includes('+0.2s'),
+      );
+
+      // With +0.2s offset, Cue 1 (0.5s..2.5s) is hidden at 0.6s and visible at 0.8s
+      await page.evaluate(() => {
+        const v = document.querySelector('video');
+        if (v) {
+          v.currentTime = 0.6;
+          v.dispatchEvent(new Event('timeupdate'));
+        }
+      });
+      assert.equal(await page.locator('.ms-subtitle-overlay').count(), 0);
+      await page.evaluate(() => {
+        const v = document.querySelector('video');
+        if (v) {
+          v.currentTime = 0.8;
+          v.dispatchEvent(new Event('timeupdate'));
+        }
+      });
+      await page.waitForSelector('.ms-subtitle-overlay');
+
+      // Toggle off & on via C shortcut
+      await page.keyboard.press('c');
+      assert.equal(await page.locator('.ms-subtitle-overlay').count(), 0);
+      await page.keyboard.press('c');
+      await page.waitForSelector('.ms-subtitle-overlay');
+
+      // Load valid .vtt track
+      const subInput = page.locator('input[accept=".srt,.vtt"]');
+      await subInput.setInputFiles(fixtures.validVtt);
+      await page.waitForFunction(() =>
+        document.querySelector('.ms-subtitle-overlay')?.textContent?.includes('WebVTT secondary'),
+      );
+
+      // Load malformed .srt -> error alert shown while valid playback & VTT caption survive!
+      await subInput.setInputFiles(fixtures.brokenSrt);
+      await page.waitForSelector('.ms-error-banner[role="alert"]');
+      assert.ok(
+        (await page.locator('.ms-subtitle-overlay').innerText()).includes('WebVTT secondary'),
+        'Malformed subtitle must not erase active valid caption track',
+      );
+      await page.locator('.ms-error-banner button[aria-label="Dismiss message"]').click();
+    });
+
+    // -------------------------------------------------------------------------
+    // FLOW 6: Review tooling (A-B loop wrap, bookmarks via mouse/keyboard/diamond, frame step, speed cycle)
+    // -------------------------------------------------------------------------
+    await step('6. Review tooling: A-B loop wrap, clickable timeline bookmarks, +/-1 frame step, & speed cycle', async () => {
+      await page.evaluate(() => {
+        const v = document.querySelector('video');
+        if (v) {
+          v.pause();
+          v.currentTime = 1.5;
+          v.dispatchEvent(new Event('timeupdate'));
+        }
+      });
+      await page.keyboard.press('[');
+      await page.evaluate(() => {
+        const v = document.querySelector('video');
+        if (v) {
+          v.currentTime = 3.2;
+          v.dispatchEvent(new Event('timeupdate'));
+        }
+      });
+      await page.keyboard.press(']');
+
+      // Verify identical precision in TransportDeck and Inspector
+      const deckAb = await page.locator('.ms-transport-left .ms-btn-active').first().innerText();
+      const inspText = await page.locator('aside[aria-label="Stream inspector and marks"]').innerText();
+      assert.ok(deckAb.includes('0:01.5') && deckAb.includes('0:03.2'), `Unexpected deck A-B label: ${deckAb}`);
+      assert.ok(inspText.includes('0:01.5') && inspText.includes('0:03.2'), 'Inspector A-B precision must match deck');
+
+      // Wrap past point B -> snaps back to point A (~1.5s)
+      await page.evaluate(() => {
+        const v = document.querySelector('video');
+        if (v) {
+          v.currentTime = 3.4;
+          v.dispatchEvent(new Event('timeupdate'));
+        }
+      });
+      const wrappedTime = await page.evaluate(() => document.querySelector('video')?.currentTime ?? 0);
+      assert.ok(Math.abs(wrappedTime - 1.5) < 0.15, `Expected A-B wrap to 1.5s, got ${wrappedTime}`);
+      await page.keyboard.press('\\');
+
+      // Add bookmark at 4.5s, jump away, then click the INTERACTIVE timeline diamond to jump back!
+      await page.evaluate(() => {
+        const v = document.querySelector('video');
+        if (v) {
+          v.currentTime = 4.5;
+          v.dispatchEvent(new Event('timeupdate'));
+        }
+      });
+      await page.keyboard.press('b');
+      await page.waitForSelector('button.ms-scrub-mark');
+
+      await page.evaluate(() => {
+        const v = document.querySelector('video');
+        if (v) {
+          v.currentTime = 0.5;
+          v.dispatchEvent(new Event('timeupdate'));
+        }
+      });
+      await page.locator('button.ms-scrub-mark').first().click();
+      const jumpedTime = await page.evaluate(() => document.querySelector('video')?.currentTime ?? 0);
+      assert.ok(Math.abs(jumpedTime - 4.5) < 0.15, `Clicking timeline diamond must seek to 4.5s, got ${jumpedTime}`);
+
+      // Delete bookmark from Inspector
+      await page.locator('button[aria-label="Remove Mark 1"]').click();
+      assert.equal(await page.locator('button.ms-scrub-mark').count(), 0);
+
+      // Single-frame step forward (.) and backward (,)
+      const beforeFrame = await page.evaluate(() => document.querySelector('video')?.currentTime ?? 0);
+      await page.keyboard.press('.');
+      const afterFwd = await page.evaluate(() => document.querySelector('video')?.currentTime ?? 0);
+      assert.ok(afterFwd > beforeFrame + 0.01 && afterFwd < beforeFrame + 0.1, `Frame step +1 failed: ${beforeFrame} -> ${afterFwd}`);
+      await page.keyboard.press(',');
+      const afterBack = await page.evaluate(() => document.querySelector('video')?.currentTime ?? 0);
+      assert.ok(Math.abs(afterBack - beforeFrame) < 0.02, `Frame step -1 failed: ${afterFwd} -> ${afterBack}`);
+
+      // Speed preset cycle (S key covers full STUDIO_SPEEDS without skipping 1.0x/1.25x!)
+      const expectedCycle = ['1.25×', '1.5×', '2.0×', '0.5×', '0.75×', '1.0×'];
+      for (const expected of expectedCycle) {
+        await page.keyboard.press('s');
+        const btnText = await page.locator('.ms-popover-anchor button[aria-haspopup="menu"]').first().innerText();
+        assert.equal(btnText.trim(), expected, `Expected speed cycle step ${expected}, got ${btnText.trim()}`);
+      }
+    });
+
+    // -------------------------------------------------------------------------
+    // FLOW 7: Keyboard accessibility & modal isolation smoke
+    // -------------------------------------------------------------------------
+    await step('7. Keyboard a11y: single ±5s slider seek (no double-seek), ARIA menus, & native <dialog> isolation', async () => {
+      // Seek to 1.0s, focus ScrubTimeline slider, press ArrowRight -> must seek to 6.0s (NOT 11.0s!)
+      await page.evaluate(() => {
+        const v = document.querySelector('video');
+        if (v) {
+          v.pause();
+          v.currentTime = 1.0;
+          v.dispatchEvent(new Event('timeupdate'));
+        }
+      });
+      const slider = page.locator('[role="slider"][aria-label="Playback timeline"]');
+      await slider.focus();
+      await page.keyboard.press('ArrowRight');
+      const afterSliderRight = await page.evaluate(() => document.querySelector('video')?.currentTime ?? 0);
+      assert.ok(
+        Math.abs(afterSliderRight - 6.0) < 0.25,
+        `ScrubTimeline ArrowRight must seek exactly +5s (1.0 -> 6.0), got ${afterSliderRight}`,
+      );
+
+      // ARIA menu keyboard navigation (ArrowDown + Escape restores focus to trigger)
+      const speedTrigger = page.locator('.ms-popover-anchor button[aria-haspopup="menu"]').first();
+      await speedTrigger.focus();
+      await page.keyboard.press('ArrowDown');
+      await page.waitForSelector('.ms-popover[role="menu"]');
+      await page.keyboard.press('ArrowDown');
+      const focusedRole = await page.evaluate(() => document.activeElement?.getAttribute('role'));
+      assert.equal(focusedRole, 'menuitemradio', 'ArrowDown inside Speed menu should focus menuitemradio');
+      await page.keyboard.press('Escape');
+      assert.equal(await page.locator('.ms-popover[role="menu"]').count(), 0);
+      const restoredToTrigger = await speedTrigger.evaluate((el) => document.activeElement === el);
+      assert.equal(restoredToTrigger, true, 'Escape from menu must restore focus to trigger button');
+
+      // Native <dialog> Shortcuts modal: blocks global playback/bookmark shortcuts behind modal!
+      await page.locator('button[aria-label="Keyboard shortcuts"]').click();
+      await page.waitForSelector('dialog.ms-dialog[open]');
+      const timeBeforeModalKeys = await page.evaluate(() => document.querySelector('video')?.currentTime ?? 0);
+      await page.keyboard.press('b');
+      await page.keyboard.press('l');
+      await page.keyboard.press('k');
+      const timeAfterModalKeys = await page.evaluate(() => document.querySelector('video')?.currentTime ?? 0);
+      assert.equal(await page.locator('button.ms-scrub-mark').count(), 0, 'B key must NOT add bookmark behind open modal');
+      assert.ok(
+        Math.abs(timeAfterModalKeys - timeBeforeModalKeys) < 0.05,
+        'L/K keys must NOT seek or play behind open modal',
+      );
+      await page.keyboard.press('Escape');
+      assert.equal(await page.locator('dialog.ms-dialog[open]').count(), 0, 'Escape closes native <dialog>');
+
+      // Native <dialog> About modal: verify flattened structure (zero nested .ms-card)
+      await page.locator('button[aria-label="About MediaStrike"]').click();
+      await page.waitForSelector('dialog.ms-dialog[open]');
+      assert.equal(await page.locator('dialog.ms-dialog .ms-card').count(), 0, 'About modal must have zero nested .ms-card');
+      await page.keyboard.press('Escape');
+      assert.equal(await page.locator('dialog.ms-dialog[open]').count(), 0);
+
+      // Search input suppresses global shortcuts
+      await page.locator('.ms-topbar button:has-text("Queue")').click();
+      const qFilter = page.locator('input[aria-label="Filter queue"]');
+      await qFilter.click();
+      await page.keyboard.type('bsk');
+      assert.equal(await page.locator('button.ms-scrub-mark').count(), 0, 'Typing "b" in filter must not add bookmark');
+      await page.keyboard.press('Escape');
+    });
+
+    // -------------------------------------------------------------------------
+    // FLOW 8: Focus view (button / Escape / F11) & session persistence round-trip
+    // -------------------------------------------------------------------------
+    await step('8. Focus view transitions (button / Escape / F11) & session preference persistence', async () => {
+      // Enter Focus view via canonical transport button
+      await page.locator('button[aria-label="Focus theater view"]').click();
+      assert.equal(await page.locator('.ms-topbar').count(), 0, 'Topbar hidden in Focus view');
+      assert.equal(await page.locator('.ms-side-panel').count(), 0, 'Drawers hidden in Focus view');
+      assert.ok(await page.locator('button[aria-label="Exit focus view"]').isVisible());
+
+      // Exit Focus view via Escape
+      await page.keyboard.press('Escape');
+      await page.waitForSelector('.ms-topbar');
+      assert.ok(await page.locator('aside[aria-label="Session queue"]').isVisible(), 'Prior Queue drawer restored');
+
+      // Toggle Focus view via F11
+      await page.keyboard.press('F11');
+      assert.equal(await page.locator('.ms-topbar').count(), 0);
+      await page.keyboard.press('F11');
+      await page.waitForSelector('.ms-topbar');
+
+      // Persist speed=1.25 and Inspector open across reload
+      await page.keyboard.press('s'); // 1.0x -> 1.25x
+      await page.reload({ waitUntil: 'networkidle' });
+      await page.waitForSelector('.ms-topbar');
+      const restoredSpeed = await page.locator('.ms-popover-anchor button[aria-haspopup="menu"]').first().innerText();
+      assert.equal(restoredSpeed.trim(), '1.25×', `Expected persisted speed 1.25× after reload, got ${restoredSpeed}`);
+      assert.ok(
+        await page.locator('aside[aria-label="Stream inspector and marks"]').isVisible(),
+        'Expected persisted Inspector panel to restore on reload',
+      );
+    });
+
+    assert.deepEqual(consoleErrors, [], `Unexpected console errors: ${consoleErrors.join(' | ')}`);
+    assert.deepEqual(pageErrors, [], `Unexpected runtime page errors: ${pageErrors.join(' | ')}`);
+
+    console.log(`\nALL ${results.length}/${results.length} E2E SMOKE FLOWS PASSED (0 console/page errors).`);
+  } finally {
+    if (browser) await browser.close();
+    server.close();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+}
+
+runTests().catch((err) => {
+  console.error('\nE2E SMOKE SUITE FAILED:', err);
+  process.exit(1);
+});

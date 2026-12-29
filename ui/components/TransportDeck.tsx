@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   STUDIO_SPEEDS,
+  formatSpeedLabel,
   formatTime,
   formatTimePrecise,
   repeatModeLabel,
@@ -13,6 +14,7 @@ import {
 import type { ProbedMediaInfo } from '../core/bridge';
 import {
   IconBookmark,
+  IconCheck,
   IconFocus,
   IconFrameStep,
   IconMinimize,
@@ -49,6 +51,7 @@ interface TransportDeckProps {
   subtitleTracks: readonly SubtitleSource[];
   embeddedTracks: ProbedMediaInfo['embeddedSubtitles'];
   subtitleOffset: number;
+  extractingSubtitle: boolean;
   statusText: string;
   onTogglePlay: () => void;
   onPrevTrack: () => void;
@@ -90,6 +93,7 @@ export function TransportDeck({
   subtitleTracks,
   embeddedTracks,
   subtitleOffset,
+  extractingSubtitle,
   statusText,
   onTogglePlay,
   onPrevTrack,
@@ -116,7 +120,23 @@ export function TransportDeck({
   const [previewSecs, setPreviewSecs] = useState<number | null>(null);
   const [openMenu, setOpenMenu] = useState<'speed' | 'subtitles' | null>(null);
   const deckRef = useRef<HTMLElement | null>(null);
+  const popoverRef = useRef<HTMLDivElement | null>(null);
+  const speedTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const subtitlesTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const focusFirstOnOpenRef = useRef(false);
 
+  const closeMenu = useCallback((restoreFocus: boolean) => {
+    const closing = openMenu;
+    setOpenMenu(null);
+    if (restoreFocus) {
+      window.requestAnimationFrame(() => {
+        if (closing === 'speed') speedTriggerRef.current?.focus();
+        if (closing === 'subtitles') subtitlesTriggerRef.current?.focus();
+      });
+    }
+  }, [openMenu]);
+
+  // Dismiss open popover on outside pointer click or Escape key
   useEffect(() => {
     if (!openMenu) return;
     const onPointerDown = (e: PointerEvent) => {
@@ -124,9 +144,80 @@ export function TransportDeck({
         setOpenMenu(null);
       }
     };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        closeMenu(true);
+      }
+    };
     window.addEventListener('pointerdown', onPointerDown);
-    return () => window.removeEventListener('pointerdown', onPointerDown);
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => {
+      window.removeEventListener('pointerdown', onPointerDown);
+      window.removeEventListener('keydown', onKeyDown, true);
+    };
+  }, [openMenu, closeMenu]);
+
+  // Focus selected/first item when a menu is opened via keyboard
+  useEffect(() => {
+    if (!openMenu || !focusFirstOnOpenRef.current) return;
+    focusFirstOnOpenRef.current = false;
+    const menuEl = popoverRef.current;
+    if (!menuEl) return;
+    const selected = menuEl.querySelector<HTMLButtonElement>(
+      '[role="menuitemradio"][aria-checked="true"]:not(:disabled)',
+    );
+    const first = menuEl.querySelector<HTMLButtonElement>(
+      '[role="menuitem"]:not(:disabled), [role="menuitemradio"]:not(:disabled)',
+    );
+    (selected ?? first)?.focus();
   }, [openMenu]);
+
+  const handleMenuKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    const menuEl = popoverRef.current;
+    if (!menuEl) return;
+
+    if (e.key === 'Tab') {
+      setOpenMenu(null);
+      return;
+    }
+    if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(e.key)) return;
+
+    const items = Array.from(
+      menuEl.querySelectorAll<HTMLButtonElement>(
+        '[role="menuitem"]:not(:disabled), [role="menuitemradio"]:not(:disabled)',
+      ),
+    );
+    if (items.length === 0) return;
+
+    e.preventDefault();
+    e.stopPropagation();
+    const currentIdx = items.indexOf(document.activeElement as HTMLButtonElement);
+    let nextIdx = 0;
+    if (e.key === 'Home') {
+      nextIdx = 0;
+    } else if (e.key === 'End') {
+      nextIdx = items.length - 1;
+    } else if (e.key === 'ArrowDown') {
+      nextIdx = currentIdx < 0 ? 0 : (currentIdx + 1) % items.length;
+    } else if (e.key === 'ArrowUp') {
+      nextIdx = currentIdx < 0 ? items.length - 1 : (currentIdx - 1 + items.length) % items.length;
+    }
+    items[nextIdx]?.focus();
+  };
+
+  const handleTriggerKeyDown = (
+    menu: 'speed' | 'subtitles',
+    e: React.KeyboardEvent<HTMLButtonElement>,
+  ) => {
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      e.stopPropagation();
+      focusFirstOnOpenRef.current = true;
+      setOpenMenu(menu);
+    }
+  };
 
   const hasMedia = activeTrack !== null;
   const shownTime = previewSecs !== null ? previewSecs : position;
@@ -137,10 +228,13 @@ export function TransportDeck({
         : formatTime(duration)
       : '--:--';
 
-  const activeSubLabel =
+  const activeSub =
     subtitlesEnabled && activeSubtitleId
-      ? subtitleTracks.find((s) => s.id === activeSubtitleId)?.label ?? 'CC On'
+      ? subtitleTracks.find((s) => s.id === activeSubtitleId) ?? null
       : null;
+
+  const formattedOffset =
+    subtitleOffset >= 0 ? `+${subtitleOffset.toFixed(1)}s` : `${subtitleOffset.toFixed(1)}s`;
 
   return (
     <footer
@@ -167,6 +261,7 @@ export function TransportDeck({
             className="ms-timecode-btn"
             onClick={() => setShowRemaining((v) => !v)}
             title="Click to toggle total vs remaining time"
+            aria-label={showRemaining ? 'Showing remaining time, click for total duration' : 'Showing total duration, click for remaining time'}
           >
             <span>{formatTimePrecise(shownTime)}</span>
             <span className="ms-timecode-sep">/</span>
@@ -177,8 +272,7 @@ export function TransportDeck({
             <>
               <button
                 type="button"
-                className={`ms-btn ${abLoop.pointA !== null ? 'ms-btn-active' : ''}`}
-                style={{ height: 28, padding: '0 8px', fontSize: 11.5 }}
+                className={`ms-btn ms-btn-compact ${abLoop.pointA !== null ? 'ms-btn-active' : ''}`}
                 disabled={!hasMedia}
                 onClick={
                   abLoop.pointA !== null && abLoop.pointB !== null
@@ -189,23 +283,23 @@ export function TransportDeck({
                 }
                 title={
                   abLoop.pointA === null
-                    ? 'Set A-B loop start ['
+                    ? 'Set A-B loop start ([)'
                     : abLoop.pointB === null
-                      ? 'Set A-B loop end ]'
-                      : 'Clear A-B loop \\'
+                      ? 'Set A-B loop end (])'
+                      : 'Clear A-B loop (\)'
                 }
               >
                 {abLoop.pointA === null
                   ? 'A–B'
                   : abLoop.pointB === null
-                    ? `A ${formatTime(abLoop.pointA)} → B`
-                    : `${formatTime(abLoop.pointA)}–${formatTime(abLoop.pointB)}`}
+                    ? `A ${formatTimePrecise(abLoop.pointA)}`
+                    : `${formatTimePrecise(abLoop.pointA)} – ${formatTimePrecise(abLoop.pointB)}`}
               </button>
 
               <button
                 type="button"
                 className="ms-btn ms-icon-btn"
-                style={{ width: 28, height: 28 }}
+                style={{ width: 28, minWidth: 28, height: 28, minHeight: 28 }}
                 disabled={!hasMedia}
                 onClick={onAddBookmark}
                 title="Bookmark current timestamp (B)"
@@ -214,15 +308,7 @@ export function TransportDeck({
                 <IconBookmark size={13} />
               </button>
 
-              <span
-                style={{
-                  fontSize: 11.5,
-                  color: 'var(--ms-text-secondary)',
-                  whiteSpace: 'nowrap',
-                  overflow: 'hidden',
-                  textOverflow: 'ellipsis',
-                }}
-              >
+              <span className="ms-status-text" role="status" aria-live="polite" aria-atomic="true">
                 {statusText}
               </span>
             </>
@@ -237,6 +323,7 @@ export function TransportDeck({
             onClick={onCycleRepeat}
             title={`${repeatModeLabel(repeat)} (R)`}
             aria-label={repeatModeLabel(repeat)}
+            aria-pressed={repeat !== 'off'}
           >
             {repeat === 'one' ? <IconRepeatOne size={15} /> : <IconRepeat size={15} />}
           </button>
@@ -260,7 +347,7 @@ export function TransportDeck({
             title="Step back 5 seconds (Left / J)"
             aria-label="Step back 5 seconds"
           >
-            <IconStepBack size={15} />
+            <IconStepBack size={16} />
           </button>
 
           <button
@@ -282,7 +369,7 @@ export function TransportDeck({
             title="Step forward 5 seconds (Right / L)"
             aria-label="Step forward 5 seconds"
           >
-            <IconStepForward size={15} />
+            <IconStepForward size={16} />
           </button>
 
           <button
@@ -301,14 +388,14 @@ export function TransportDeck({
             className="ms-btn ms-icon-btn"
             disabled={!hasMedia || activeTrack?.audioOnly}
             onClick={onFrameStep}
-            title="Step forward 1 frame (.)"
+            title="Step forward 1 frame (. / , back)"
             aria-label="Next frame"
           >
             <IconFrameStep size={15} />
           </button>
         </div>
 
-        {/* Right Zone: Volume, Speed, Subtitles, Focus */}
+        {/* Right Zone: Volume, Speed, Captions, Canonical Focus Toggle */}
         <div className="ms-transport-right">
           <div className="ms-volume-cluster">
             <button
@@ -317,6 +404,7 @@ export function TransportDeck({
               onClick={onToggleMute}
               title={muted ? 'Unmute (M)' : 'Mute (M)'}
               aria-label={muted ? 'Unmute' : 'Mute'}
+              aria-pressed={muted}
             >
               {muted || volume === 0 ? (
                 <IconVolumeMuted size={15} />
@@ -347,23 +435,35 @@ export function TransportDeck({
           {/* Speed Selector */}
           <div className="ms-popover-anchor">
             <button
+              ref={speedTriggerRef}
               type="button"
               className={`ms-btn ${Math.abs(speed - 1) > 0.01 ? 'ms-btn-active' : ''}`}
-              onClick={() => setOpenMenu((cur) => (cur === 'speed' ? null : 'speed'))}
+              onClick={(e) => {
+                focusFirstOnOpenRef.current = e.detail === 0;
+                setOpenMenu((cur) => (cur === 'speed' ? null : 'speed'));
+              }}
+              onKeyDown={(e) => handleTriggerKeyDown('speed', e)}
               onContextMenu={(e) => {
                 e.preventDefault();
                 onCycleSpeed();
               }}
-              title="Playback speed (click for presets, right-click to cycle)"
+              title="Playback speed (click for presets, right-click or S to cycle)"
+              aria-haspopup="menu"
               aria-expanded={openMenu === 'speed'}
             >
               <span style={{ fontFamily: 'var(--ms-font-mono)', fontSize: 12 }}>
-                {speed.toFixed(2).replace(/\.00$/, '.0').replace(/(\.\d)0$/, '$1')}×
+                {formatSpeedLabel(speed)}
               </span>
             </button>
 
             {openMenu === 'speed' && (
-              <div className="ms-popover" role="menu" aria-label="Playback speed presets">
+              <div
+                ref={popoverRef}
+                className="ms-popover"
+                role="menu"
+                aria-label="Playback speed presets"
+                onKeyDown={handleMenuKeyDown}
+              >
                 <div className="ms-popover-label">Playback speed</div>
                 {STUDIO_SPEEDS.map((preset) => {
                   const selected = Math.abs(preset - speed) < 0.01;
@@ -376,11 +476,11 @@ export function TransportDeck({
                       className={`ms-popover-item ${selected ? 'ms-popover-item-selected' : ''}`}
                       onClick={() => {
                         onSelectSpeed(preset);
-                        setOpenMenu(null);
+                        closeMenu(true);
                       }}
                     >
-                      <span>{preset === 1 ? '1.0× (Normal)' : `${preset}×`}</span>
-                      {selected && <span>Active</span>}
+                      <span>{preset === 1 ? '1.0× (Normal)' : formatSpeedLabel(preset)}</span>
+                      {selected && <IconCheck size={13} />}
                     </button>
                   );
                 })}
@@ -388,22 +488,35 @@ export function TransportDeck({
             )}
           </div>
 
-          {/* Subtitles Menu */}
+          {/* Captions Menu (Fixed-width label to eliminate layout shift) */}
           <div className="ms-popover-anchor">
             <button
+              ref={subtitlesTriggerRef}
               type="button"
-              className={`ms-btn ${activeSubLabel ? 'ms-btn-active' : ''}`}
-              onClick={() => setOpenMenu((cur) => (cur === 'subtitles' ? null : 'subtitles'))}
-              title={activeSubLabel ? `Subtitles: ${activeSubLabel}` : 'Subtitles (C)'}
+              className={`ms-btn ms-captions-btn ${activeSub ? 'ms-btn-active' : ''}`}
+              onClick={(e) => {
+                focusFirstOnOpenRef.current = e.detail === 0;
+                setOpenMenu((cur) => (cur === 'subtitles' ? null : 'subtitles'));
+              }}
+              onKeyDown={(e) => handleTriggerKeyDown('subtitles', e)}
+              title={activeSub ? `Captions: ${activeSub.label} (C)` : 'Captions (C)'}
+              aria-haspopup="menu"
               aria-expanded={openMenu === 'subtitles'}
             >
               <IconSubtitles size={15} />
-              <span>{activeSubLabel ? 'CC' : 'Subtitles'}</span>
+              <span>Captions</span>
+              {activeSub && <span className="ms-caption-active-dot" aria-hidden="true" />}
             </button>
 
             {openMenu === 'subtitles' && (
-              <div className="ms-popover" role="menu" aria-label="Subtitle tracks">
-                <div className="ms-popover-label">Subtitle tracks</div>
+              <div
+                ref={popoverRef}
+                className="ms-popover"
+                role="menu"
+                aria-label="Caption tracks"
+                onKeyDown={handleMenuKeyDown}
+              >
+                <div className="ms-popover-label">Caption tracks</div>
                 <button
                   type="button"
                   role="menuitemradio"
@@ -411,10 +524,11 @@ export function TransportDeck({
                   className={`ms-popover-item ${!subtitlesEnabled || activeSubtitleId === null ? 'ms-popover-item-selected' : ''}`}
                   onClick={() => {
                     onSelectSubtitle(null);
-                    setOpenMenu(null);
+                    closeMenu(true);
                   }}
                 >
-                  <span>Off</span>
+                  <span className="ms-popover-item-label">Off</span>
+                  {(!subtitlesEnabled || activeSubtitleId === null) && <IconCheck size={13} />}
                 </button>
 
                 {subtitleTracks.map((track) => {
@@ -428,18 +542,11 @@ export function TransportDeck({
                       className={`ms-popover-item ${selected ? 'ms-popover-item-selected' : ''}`}
                       onClick={() => {
                         onSelectSubtitle(track.id);
-                        setOpenMenu(null);
+                        closeMenu(true);
                       }}
                     >
-                      <span
-                        style={{
-                          overflow: 'hidden',
-                          textOverflow: 'ellipsis',
-                          whiteSpace: 'nowrap',
-                        }}
-                      >
-                        {track.label}
-                      </span>
+                      <span className="ms-popover-item-label">{track.label}</span>
+                      {selected && <IconCheck size={13} />}
                     </button>
                   );
                 })}
@@ -454,48 +561,53 @@ export function TransportDeck({
                       key={emb.streamIndex}
                       type="button"
                       role="menuitem"
+                      disabled={extractingSubtitle}
                       className="ms-popover-item"
                       onClick={() => {
                         onSelectEmbeddedSubtitle(emb.streamIndex, emb.label);
-                        setOpenMenu(null);
+                        closeMenu(true);
                       }}
                     >
-                      <span>{emb.label}</span>
+                      <span className="ms-popover-item-label">
+                        {extractingSubtitle ? `Extracting ${emb.label}…` : emb.label}
+                      </span>
                     </button>
                   ))}
 
-                <div className="ms-popover-sep" />
-                <div
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                    padding: '2px 8px',
-                    fontSize: 11.5,
-                    color: 'var(--ms-text-secondary)',
-                  }}
-                >
-                  <span>Sync: {subtitleOffset >= 0 ? `+${subtitleOffset.toFixed(1)}s` : `${subtitleOffset.toFixed(1)}s`}</span>
-                  <div style={{ display: 'flex', gap: 4 }}>
+                <hr className="ms-popover-sep" aria-hidden="true" />
+                <div className="ms-popover-sync">
+                  <span>Sync {formattedOffset}</span>
+                  <div className="ms-sync-buttons">
                     <button
                       type="button"
-                      className="ms-btn"
-                      style={{ height: 22, padding: '0 6px', fontSize: 11 }}
+                      className="ms-btn ms-btn-compact"
+                      style={{ height: 24, minHeight: 24, padding: '0 6px', fontSize: 11 }}
+                      disabled={!activeSub}
                       onClick={() => onAdjustSubtitleOffset(-0.1)}
                     >
                       −0.1s
                     </button>
                     <button
                       type="button"
-                      className="ms-btn"
-                      style={{ height: 22, padding: '0 6px', fontSize: 11 }}
+                      className="ms-btn ms-btn-compact"
+                      style={{ height: 24, minHeight: 24, padding: '0 6px', fontSize: 11 }}
+                      disabled={!activeSub || Math.abs(subtitleOffset) < 0.01}
+                      onClick={() => onAdjustSubtitleOffset(0, true)}
+                    >
+                      Reset
+                    </button>
+                    <button
+                      type="button"
+                      className="ms-btn ms-btn-compact"
+                      style={{ height: 24, minHeight: 24, padding: '0 6px', fontSize: 11 }}
+                      disabled={!activeSub}
                       onClick={() => onAdjustSubtitleOffset(0.1)}
                     >
                       +0.1s
                     </button>
                   </div>
                 </div>
-                <div className="ms-popover-sep" />
+                <hr className="ms-popover-sep" aria-hidden="true" />
 
                 <button
                   type="button"
@@ -503,11 +615,11 @@ export function TransportDeck({
                   className="ms-popover-item"
                   disabled={!hasMedia}
                   onClick={() => {
-                    setOpenMenu(null);
+                    closeMenu(false);
                     onLoadExternalSubtitle();
                   }}
                 >
-                  <span>Load .srt or .vtt file…</span>
+                  <span className="ms-popover-item-label">Load .srt or .vtt file…</span>
                 </button>
               </div>
             )}
@@ -515,10 +627,12 @@ export function TransportDeck({
 
           <button
             type="button"
-            className={`ms-btn ${focusView ? 'ms-btn-active' : ''}`}
+            className={`ms-btn ${focusView ? 'ms-btn-active' : 'ms-icon-btn'}`}
             disabled={!hasMedia && !focusView}
             onClick={onToggleFocus}
             title={focusView ? 'Exit focus view (F11 / Esc)' : 'Focus theater view (F11)'}
+            aria-label={focusView ? 'Exit focus view' : 'Focus theater view'}
+            aria-pressed={focusView}
           >
             {focusView ? <IconMinimize size={15} /> : <IconFocus size={15} />}
             {focusView && <span>Exit focus</span>}

@@ -10,6 +10,7 @@
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview --host 127.0.0.1 --port 4176",
     "test": "node --experimental-strip-types --test tests/player-core.test.ts",
+    "test:e2e": "node tests/e2e-smoke.mjs",
     "tauri": "tauri"
   },
   "dependencies": {

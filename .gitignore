@@ -2,5 +2,8 @@
 /dist
 /node_modules
 /verification
+/src-tauri/gen
 artifact/
 *.tsbuildinfo
+__pycache__/
+*.pyc

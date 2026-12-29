@@ -2,12 +2,9 @@ use crate::queue::MAX_QUEUE_ITEMS;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-pub const SUPPORTED_VIDEO_EXTENSIONS: &[&str] = &[
-    "mp4", "m4v", "mkv", "avi", "mov", "webm", "wmv", "mpg", "mpeg", "ogv", "ts", "m2ts",
-];
+pub const SUPPORTED_VIDEO_EXTENSIONS: &[&str] = &["mp4", "m4v", "mkv", "mov", "webm", "ogv"];
 
-pub const SUPPORTED_AUDIO_EXTENSIONS: &[&str] =
-    &["mp3", "m4a", "aac", "wav", "flac", "ogg", "opus", "aiff"];
+pub const SUPPORTED_AUDIO_EXTENSIONS: &[&str] = &["mp3", "m4a", "aac", "wav", "flac", "ogg", "opus"];
 
 pub fn is_media_path(path: &Path) -> bool {
     path.extension()

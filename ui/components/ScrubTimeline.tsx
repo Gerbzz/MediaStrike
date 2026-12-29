@@ -30,6 +30,7 @@ export function ScrubTimeline({
   const [dragging, setDragging] = useState(false);
   const [dragValue, setDragValue] = useState<number | null>(null);
   const [hoverFraction, setHoverFraction] = useState<number | null>(null);
+  const [hoveredMark, setHoveredMark] = useState<TimeBookmark | null>(null);
 
   const computeSeconds = useCallback(
     (clientX: number): { fraction: number; seconds: number } => {
@@ -45,6 +46,7 @@ export function ScrubTimeline({
 
   const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (disabled || duration <= 0) return;
+    if ((e.target as HTMLElement).closest('button')) return;
     e.currentTarget.setPointerCapture(e.pointerId);
     const { fraction, seconds } = computeSeconds(e.clientX);
     setDragging(true);
@@ -102,9 +104,17 @@ export function ScrubTimeline({
         }
       : null;
 
-  const tooltipFraction = dragging
-    ? playedPct / 100
-    : hoverFraction;
+  const tooltipFraction = hoveredMark && duration > 0
+    ? Math.min(1, Math.max(0, hoveredMark.timeSecs / duration))
+    : dragging
+      ? playedPct / 100
+      : hoverFraction;
+
+  const tooltipText = hoveredMark
+    ? `${hoveredMark.label} · ${formatTimePrecise(hoveredMark.timeSecs)}`
+    : tooltipFraction !== null
+      ? formatTimePrecise(tooltipFraction * duration)
+      : null;
 
   return (
     <div
@@ -122,27 +132,40 @@ export function ScrubTimeline({
       onPointerUp={handlePointerUp}
       onPointerCancel={handlePointerCancel}
       onPointerLeave={() => {
-        if (!dragging) setHoverFraction(null);
+        if (!dragging) {
+          setHoverFraction(null);
+          setHoveredMark(null);
+        }
       }}
       onKeyDown={(e) => {
         if (disabled || duration <= 0) return;
         if (e.key === 'ArrowLeft') {
           e.preventDefault();
+          e.stopPropagation();
           onSeekCommit(Math.max(0, position - 5));
         } else if (e.key === 'ArrowRight') {
           e.preventDefault();
+          e.stopPropagation();
           onSeekCommit(Math.min(duration, position + 5));
+        } else if (e.key === 'Home') {
+          e.preventDefault();
+          e.stopPropagation();
+          onSeekCommit(0);
+        } else if (e.key === 'End') {
+          e.preventDefault();
+          e.stopPropagation();
+          onSeekCommit(duration);
         }
       }}
     >
-      {tooltipFraction !== null && duration > 0 && !disabled && (
+      {tooltipFraction !== null && tooltipText && duration > 0 && !disabled && (
         <div
           className="ms-scrub-tooltip"
           style={{
-            left: `${Math.min(96, Math.max(4, tooltipFraction * 100))}%`,
+            left: `${Math.min(95, Math.max(5, tooltipFraction * 100))}%`,
           }}
         >
-          {formatTimePrecise(tooltipFraction * duration)}
+          {tooltipText}
         </div>
       )}
 
@@ -162,12 +185,25 @@ export function ScrubTimeline({
           bookmarks.map((mark) => {
             const pct = Math.min(100, Math.max(0, (mark.timeSecs / duration) * 100));
             return (
-              <div
+              <button
                 key={mark.id}
+                type="button"
                 className="ms-scrub-mark"
                 style={{ left: `${pct}%` }}
+                aria-label={`Jump to ${mark.label} (${formatTimePrecise(mark.timeSecs)})`}
                 title={`${mark.label} (${formatTimePrecise(mark.timeSecs)})`}
-              />
+                onPointerDown={(e) => e.stopPropagation()}
+                onMouseEnter={() => setHoveredMark(mark)}
+                onMouseLeave={() => setHoveredMark((cur) => (cur?.id === mark.id ? null : cur))}
+                onFocus={() => setHoveredMark(mark)}
+                onBlur={() => setHoveredMark((cur) => (cur?.id === mark.id ? null : cur))}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onSeekCommit(mark.timeSecs);
+                }}
+              >
+                <span className="ms-scrub-mark-diamond" aria-hidden="true" />
+              </button>
             );
           })}
         <div className="ms-scrub-thumb" style={{ left: `${playedPct}%` }} />

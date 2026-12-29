@@ -18,6 +18,7 @@ pub struct QueueEntryDto {
     pub name: String,
     pub extension: String,
     pub audio_only: bool,
+    pub size_bytes: Option<u64>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -100,10 +101,10 @@ impl Default for SessionPrefsDto {
             muted: false,
             speed: 1.0,
             repeat: "off".to_owned(),
-            show_left_panel: true,
+            show_left_panel: false,
             left_tab: "browser".to_owned(),
             left_width: 280.0,
-            show_queue_panel: true,
+            show_queue_panel: false,
             right_width: 292.0,
             recent_files: Vec::new(),
             last_folder: None,
@@ -136,12 +137,14 @@ fn entry_dto(index: usize, path: &Path) -> QueueEntryDto {
         .and_then(|s| s.to_str())
         .unwrap_or("FILE")
         .to_ascii_uppercase();
+    let size_bytes = fs::metadata(path).ok().map(|m| m.len());
     QueueEntryDto {
         index,
         path: path.to_string_lossy().into_owned(),
         name: file_label(path),
         extension: ext,
         audio_only: is_audio_only_path(path),
+        size_bytes,
     }
 }
 
@@ -178,6 +181,7 @@ fn load_prefs_from_disk() -> SessionPrefsDto {
     prefs.right_width = prefs.right_width.clamp(230.0, 440.0);
     prefs.recent_files.retain(|item| Path::new(item).is_file());
     prefs.recent_files.truncate(12);
+    prefs.last_folder = prefs.last_folder.filter(|dir| Path::new(dir).is_dir());
     prefs
 }
 
@@ -351,111 +355,125 @@ fn queue_cycle_repeat(state: State<'_, Mutex<AppState>>) -> Result<QueueSnapshot
 }
 
 #[tauri::command]
-fn scan_folder(folder: String) -> Result<Vec<QueueEntryDto>, String> {
-    let files = scan_media_folder(Path::new(&folder))?;
-    Ok(files
-        .iter()
-        .enumerate()
-        .map(|(i, p)| entry_dto(i, p))
-        .collect())
-}
-
-#[tauri::command]
-fn probe_media(path: String) -> Result<ProbedMediaDto, String> {
-    let info = probe_media_file(Path::new(&path))?;
-    Ok(ProbedMediaDto {
-        path,
-        file_name: info.file_name,
-        container: info.container,
-        file_size_bytes: info.file_size_bytes,
-        duration_secs: info.duration_secs,
-        bitrate_kbps: info.bitrate_kbps,
-        video_codec: info.video_codec,
-        width: info.width,
-        height: info.height,
-        fps: info.fps,
-        audio_codec: info.audio_codec,
-        sample_rate_hz: info.sample_rate_hz,
-        channels: info.channels,
-        audio_only: info.audio_only,
-        embedded_subtitles: info
-            .embedded_subtitles
-            .into_iter()
-            .map(|sub| {
-                let mut label = format!("Track {}", sub.stream_index + 1);
-                if let Some(title) = &sub.title {
-                    label.push_str(&format!(" · {title}"));
-                } else if let Some(lang) = &sub.language {
-                    label.push_str(&format!(" · {}", lang.to_ascii_uppercase()));
-                }
-                EmbeddedSubtitleDto {
-                    stream_index: sub.stream_index,
-                    codec_name: sub.codec_name,
-                    language: sub.language,
-                    title: sub.title,
-                    label,
-                }
-            })
-            .collect(),
+async fn scan_folder(folder: String) -> Result<Vec<QueueEntryDto>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let files = scan_media_folder(Path::new(&folder))?;
+        Ok(files
+            .iter()
+            .enumerate()
+            .map(|(i, p)| entry_dto(i, p))
+            .collect())
     })
+    .await
+    .map_err(|e| format!("Folder scan task failed: {e}"))?
 }
 
 #[tauri::command]
-fn load_subtitle_file(path: String) -> Result<LoadedSubtitleDto, String> {
-    load_subtitle_from_path(Path::new(&path))
+async fn probe_media(path: String) -> Result<ProbedMediaDto, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let info = probe_media_file(Path::new(&path))?;
+        Ok(ProbedMediaDto {
+            path,
+            file_name: info.file_name,
+            container: info.container,
+            file_size_bytes: info.file_size_bytes,
+            duration_secs: info.duration_secs,
+            bitrate_kbps: info.bitrate_kbps,
+            video_codec: info.video_codec,
+            width: info.width,
+            height: info.height,
+            fps: info.fps,
+            audio_codec: info.audio_codec,
+            sample_rate_hz: info.sample_rate_hz,
+            channels: info.channels,
+            audio_only: info.audio_only,
+            embedded_subtitles: info
+                .embedded_subtitles
+                .into_iter()
+                .map(|sub| {
+                    let mut label = format!("Track {}", sub.stream_index + 1);
+                    if let Some(title) = &sub.title {
+                        label.push_str(&format!(" · {title}"));
+                    } else if let Some(lang) = &sub.language {
+                        label.push_str(&format!(" · {}", lang.to_ascii_uppercase()));
+                    }
+                    EmbeddedSubtitleDto {
+                        stream_index: sub.stream_index,
+                        codec_name: sub.codec_name,
+                        language: sub.language,
+                        title: sub.title,
+                        label,
+                    }
+                })
+                .collect(),
+        })
+    })
+    .await
+    .map_err(|e| format!("Media probe task failed: {e}"))?
 }
 
 #[tauri::command]
-fn extract_embedded_subtitle(
+async fn load_subtitle_file(path: String) -> Result<LoadedSubtitleDto, String> {
+    tauri::async_runtime::spawn_blocking(move || load_subtitle_from_path(Path::new(&path)))
+        .await
+        .map_err(|e| format!("Subtitle load task failed: {e}"))?
+}
+
+#[tauri::command]
+async fn extract_embedded_subtitle(
     media_path: String,
     stream_index: usize,
 ) -> Result<LoadedSubtitleDto, String> {
-    let media = Path::new(&media_path);
-    if !media.is_file() {
-        return Err(format!("Media file not found: {}", media.display()));
-    }
-    let ffmpeg = mediastrike_core::probe::locate_media_tool("ffmpeg");
-    let mut cmd = Command::new(ffmpeg);
-    cmd.args(["-v", "error", "-i"]).arg(media).args([
-        "-map",
-        &format!("0:s:{stream_index}"),
-        "-f",
-        "webvtt",
-        "-",
-    ]);
+    tauri::async_runtime::spawn_blocking(move || {
+        let media = Path::new(&media_path);
+        if !media.is_file() {
+            return Err(format!("Media file not found: {}", media.display()));
+        }
+        let ffmpeg = mediastrike_core::probe::locate_media_tool("ffmpeg");
+        let mut cmd = Command::new(ffmpeg);
+        cmd.args(["-v", "error", "-i"]).arg(media).args([
+            "-map",
+            &format!("0:s:{stream_index}"),
+            "-f",
+            "webvtt",
+            "-",
+        ]);
 
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        cmd.creation_flags(CREATE_NO_WINDOW);
-    }
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+            cmd.creation_flags(CREATE_NO_WINDOW);
+        }
 
-    let output = cmd
-        .output()
-        .map_err(|e| format!("Embedded subtitle extraction requires ffmpeg ({e})"))?;
-    if !output.status.success() {
-        return Err(format!(
-            "Could not extract subtitle track {}: {}",
-            stream_index + 1,
-            String::from_utf8_lossy(&output.stderr).trim()
-        ));
-    }
-    let vtt = String::from_utf8_lossy(&output.stdout).into_owned();
-    let cues = parse_subtitle_content(&vtt, true)?;
-    Ok(LoadedSubtitleDto {
-        path: format!("embedded:{stream_index}"),
-        label: format!("Embedded track {}", stream_index + 1),
-        webvtt: vtt,
-        cues: cues
-            .into_iter()
-            .map(|c| SubtitleCueDto {
-                start_secs: c.start_secs,
-                end_secs: c.end_secs,
-                text: c.text,
-            })
-            .collect(),
+        let output = cmd
+            .output()
+            .map_err(|e| format!("Embedded subtitle extraction requires ffmpeg ({e})"))?;
+        if !output.status.success() {
+            return Err(format!(
+                "Could not extract subtitle track {}: {}",
+                stream_index + 1,
+                String::from_utf8_lossy(&output.stderr).trim()
+            ));
+        }
+        let vtt = String::from_utf8_lossy(&output.stdout).into_owned();
+        let cues = parse_subtitle_content(&vtt, true)?;
+        Ok(LoadedSubtitleDto {
+            path: format!("embedded:{stream_index}"),
+            label: format!("Embedded track {}", stream_index + 1),
+            webvtt: vtt,
+            cues: cues
+                .into_iter()
+                .map(|c| SubtitleCueDto {
+                    start_secs: c.start_secs,
+                    end_secs: c.end_secs,
+                    text: c.text,
+                })
+                .collect(),
+        })
     })
+    .await
+    .map_err(|e| format!("Subtitle extraction task failed: {e}"))?
 }
 
 #[tauri::command]

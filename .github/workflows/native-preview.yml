@@ -26,12 +26,13 @@ jobs:
       - name: Select stable Rust
         shell: pwsh
         run: rustup default stable
-      - name: Install frontend dependencies and run unit tests
+      - name: Install frontend dependencies, run unit tests, build, and run E2E smoke suite
         shell: pwsh
         run: |
           npm ci --ignore-scripts
           npm test
           npm run build
+          npm run test:e2e
       - name: Test Rust core crate and build desktop binary
         shell: pwsh
         run: |

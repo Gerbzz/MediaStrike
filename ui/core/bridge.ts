@@ -1,8 +1,11 @@
 import {
+  SUPPORTED_AUDIO_EXTENSIONS,
+  SUPPORTED_VIDEO_EXTENSIONS,
   extractExtension,
   fileLabel,
   isAudioOnlyFilename,
   isMediaFilename,
+  isSubtitleFilename,
   parseSubtitleContent,
   srtToWebVtt,
   type MediaTrackItem,
@@ -53,14 +56,30 @@ export const DEFAULT_PREFS: StudioSessionPrefs = {
   muted: false,
   speed: 1.0,
   repeat: 'off',
-  showLeftPanel: true,
+  showLeftPanel: false,
   leftTab: 'browser',
   leftWidth: 280,
-  showQueuePanel: true,
+  showQueuePanel: false,
   rightWidth: 292,
   recentFiles: [],
   lastFolder: null,
 };
+
+interface QueueEntryDto {
+  index: number;
+  path: string;
+  name: string;
+  extension: string;
+  audioOnly: boolean;
+  sizeBytes?: number | null;
+}
+
+interface LoadedSubtitleDto {
+  path: string;
+  label: string;
+  webvtt: string;
+  cues: Array<{ startSecs: number; endSecs: number; text: string }>;
+}
 
 const STORAGE_KEY = 'mediastrike.session.v2';
 
@@ -97,7 +116,10 @@ function nextTrackId(): string {
   return `track-${Date.now()}-${uidCounter}`;
 }
 
-export async function createTrackFromPath(filePath: string, sizeBytes?: number): Promise<MediaTrackItem> {
+export async function createTrackFromPath(
+  filePath: string,
+  sizeBytes?: number,
+): Promise<MediaTrackItem> {
   const name = fileLabel(filePath);
   const ext = extractExtension(name).toUpperCase() || 'MEDIA';
   const mediaUrl = await toPlayableMediaUrl(filePath);
@@ -108,7 +130,7 @@ export async function createTrackFromPath(filePath: string, sizeBytes?: number):
     extension: ext,
     audioOnly: isAudioOnlyFilename(name),
     mediaUrl,
-    sizeBytes,
+    sizeBytes: sizeBytes ?? undefined,
   };
 }
 
@@ -126,6 +148,22 @@ export function createTrackFromBrowserFile(file: File): MediaTrackItem {
   };
 }
 
+export async function fetchMediaContentLength(url: string): Promise<number | undefined> {
+  if (!url || url.startsWith('blob:') || url.startsWith('data:') || url.startsWith('asset:')) {
+    return undefined;
+  }
+  try {
+    const resp = await fetch(url, { method: 'HEAD' });
+    if (!resp.ok) return undefined;
+    const lenHeader = resp.headers.get('content-length');
+    if (!lenHeader) return undefined;
+    const parsed = Number(lenHeader);
+    return Number.isFinite(parsed) && parsed > 0 ? parsed : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 export async function loadInitialDesktopState(): Promise<{
   tracks: MediaTrackItem[];
   currentIndex: number | null;
@@ -139,16 +177,11 @@ export async function loadInitialDesktopState(): Promise<{
     const { invoke } = await import('@tauri-apps/api/core');
     const state = await invoke<{
       queue: {
-        items: Array<{ index: number; path: string; name: string; extension: string; audioOnly: boolean }>;
+        items: QueueEntryDto[];
         current: number | null;
         repeat: string;
       };
-      initialSubtitle: {
-        path: string;
-        label: string;
-        webvtt: string;
-        cues: Array<{ startSecs: number; endSecs: number; text: string }>;
-      } | null;
+      initialSubtitle: LoadedSubtitleDto | null;
       initialSubtitleError: string | null;
       focusView: boolean;
       prefs: StudioSessionPrefs;
@@ -163,6 +196,7 @@ export async function loadInitialDesktopState(): Promise<{
         extension: item.extension,
         audioOnly: item.audioOnly,
         mediaUrl: await toPlayableMediaUrl(item.path),
+        sizeBytes: item.sizeBytes ?? undefined,
       })),
     );
 
@@ -239,6 +273,130 @@ export async function persistSessionPrefs(prefs: StudioSessionPrefs): Promise<vo
   }
 }
 
+export async function setWindowTitle(title: string): Promise<void> {
+  if (typeof document !== 'undefined') {
+    document.title = title;
+  }
+  if (isTauriDesktop()) {
+    try {
+      const { getCurrentWindow } = await import('@tauri-apps/api/window');
+      await getCurrentWindow().setTitle(title);
+    } catch {
+      // Non-fatal window title failure.
+    }
+  }
+}
+
+export async function subscribeDesktopDragDrop(handlers: {
+  onEnter: () => void;
+  onLeave: () => void;
+  onDrop: (paths: string[]) => void;
+}): Promise<() => void> {
+  if (!isTauriDesktop()) {
+    return () => {};
+  }
+  try {
+    const { getCurrentWindow } = await import('@tauri-apps/api/window');
+    const unlisten = await getCurrentWindow().onDragDropEvent((event) => {
+      if (event.payload.type === 'enter' || event.payload.type === 'over') {
+        handlers.onEnter();
+      } else if (event.payload.type === 'leave') {
+        handlers.onLeave();
+      } else if (event.payload.type === 'drop') {
+        handlers.onLeave();
+        handlers.onDrop(event.payload.paths);
+      }
+    });
+    return unlisten;
+  } catch {
+    return () => {};
+  }
+}
+
+export async function syncEnqueuePathsDesktop(paths: string[], playNew: boolean): Promise<void> {
+  if (!isTauriDesktop()) return;
+  const localPaths = paths.filter((p) => !p.startsWith('blob:') && !p.startsWith('http'));
+  if (localPaths.length === 0) return;
+  try {
+    const { invoke } = await import('@tauri-apps/api/core');
+    await invoke('enqueue_paths', { paths: localPaths, playNew });
+  } catch {
+    // Frontend queue already enforces deterministic state.
+  }
+}
+
+export async function syncOpenOrSelectPathDesktop(path: string): Promise<void> {
+  if (!isTauriDesktop() || path.startsWith('blob:') || path.startsWith('http')) return;
+  try {
+    const { invoke } = await import('@tauri-apps/api/core');
+    await invoke('open_or_select_path', { path });
+  } catch {
+    // Non-fatal sync error.
+  }
+}
+
+export async function syncQueueSelectDesktop(index: number): Promise<void> {
+  if (!isTauriDesktop()) return;
+  try {
+    const { invoke } = await import('@tauri-apps/api/core');
+    await invoke('queue_select', { index });
+  } catch {
+    // Non-fatal sync error.
+  }
+}
+
+export async function syncQueueStepDesktop(
+  direction: 'next' | 'prev' | 'finished',
+): Promise<void> {
+  if (!isTauriDesktop()) return;
+  try {
+    const { invoke } = await import('@tauri-apps/api/core');
+    await invoke('queue_step', { direction });
+  } catch {
+    // Non-fatal sync error.
+  }
+}
+
+export async function syncQueueRemoveDesktop(index: number): Promise<void> {
+  if (!isTauriDesktop()) return;
+  try {
+    const { invoke } = await import('@tauri-apps/api/core');
+    await invoke('queue_remove', { index });
+  } catch {
+    // Non-fatal sync error.
+  }
+}
+
+export async function syncQueueMoveDesktop(from: number, to: number): Promise<void> {
+  if (!isTauriDesktop()) return;
+  try {
+    const { invoke } = await import('@tauri-apps/api/core');
+    await invoke('queue_move', { from, to });
+  } catch {
+    // Non-fatal sync error.
+  }
+}
+
+export async function syncQueueClearDesktop(): Promise<void> {
+  if (!isTauriDesktop()) return;
+  try {
+    const { invoke } = await import('@tauri-apps/api/core');
+    await invoke('queue_clear');
+  } catch {
+    // Non-fatal sync error.
+  }
+}
+
+export async function syncQueueCycleRepeatDesktop(): Promise<void> {
+  if (!isTauriDesktop()) return;
+  try {
+    const { invoke } = await import('@tauri-apps/api/core');
+    await invoke('queue_cycle_repeat');
+  } catch {
+    // Non-fatal sync error.
+  }
+}
+
 export async function pickLocalMediaFiles(): Promise<MediaTrackItem[] | null> {
   if (isTauriDesktop()) {
     const { open } = await import('@tauri-apps/plugin-dialog');
@@ -248,10 +406,7 @@ export async function pickLocalMediaFiles(): Promise<MediaTrackItem[] | null> {
       filters: [
         {
           name: 'Supported Media',
-          extensions: [
-            'mp4', 'm4v', 'mkv', 'avi', 'mov', 'webm', 'wmv', 'mpg', 'mpeg', 'ogv', 'ts', 'm2ts',
-            'mp3', 'm4a', 'aac', 'wav', 'flac', 'ogg', 'opus', 'aiff',
-          ],
+          extensions: [...SUPPORTED_VIDEO_EXTENSIONS, ...SUPPORTED_AUDIO_EXTENSIONS],
         },
       ],
     });
@@ -262,24 +417,32 @@ export async function pickLocalMediaFiles(): Promise<MediaTrackItem[] | null> {
   return null;
 }
 
+export async function scanLocalFolderPath(folder: string): Promise<{
+  folderLabel: string;
+  items: MediaTrackItem[];
+} | null> {
+  if (!isTauriDesktop()) return null;
+  const { invoke } = await import('@tauri-apps/api/core');
+  const entries = await invoke<QueueEntryDto[]>('scan_folder', { folder });
+  const items = await Promise.all(
+    entries.map((entry) => createTrackFromPath(entry.path, entry.sizeBytes ?? undefined)),
+  );
+  return { folderLabel: folder, items };
+}
+
 export async function pickAndScanLocalFolder(): Promise<{
   folderLabel: string;
   items: MediaTrackItem[];
 } | null> {
   if (isTauriDesktop()) {
     const { open } = await import('@tauri-apps/plugin-dialog');
-    const { invoke } = await import('@tauri-apps/api/core');
     const folder = await open({
       directory: true,
       multiple: false,
       title: 'Choose media folder',
     });
     if (!folder || Array.isArray(folder)) return null;
-    const entries = await invoke<
-      Array<{ index: number; path: string; name: string; extension: string; audioOnly: boolean }>
-    >('scan_folder', { folder });
-    const items = await Promise.all(entries.map((entry) => createTrackFromPath(entry.path)));
-    return { folderLabel: folder, items };
+    return scanLocalFolderPath(folder);
   }
   return null;
 }
@@ -296,22 +459,9 @@ export async function probeTrackMetadata(track: MediaTrackItem): Promise<ProbedM
   return null;
 }
 
-export async function pickExternalSubtitleDesktop(): Promise<SubtitleSource | null> {
-  if (!isTauriDesktop()) return null;
-  const { open } = await import('@tauri-apps/plugin-dialog');
+export async function loadSubtitleFromPathDesktop(path: string): Promise<SubtitleSource> {
   const { invoke } = await import('@tauri-apps/api/core');
-  const selected = await open({
-    multiple: false,
-    title: 'Load subtitle file (.srt or .vtt)',
-    filters: [{ name: 'Subtitles', extensions: ['srt', 'vtt'] }],
-  });
-  if (!selected || Array.isArray(selected)) return null;
-  const loaded = await invoke<{
-    path: string;
-    label: string;
-    webvtt: string;
-    cues: Array<{ startSecs: number; endSecs: number; text: string }>;
-  }>('load_subtitle_file', { path: selected });
+  const loaded = await invoke<LoadedSubtitleDto>('load_subtitle_file', { path });
   return {
     id: `ext-${Date.now()}`,
     label: loaded.label,
@@ -320,6 +470,18 @@ export async function pickExternalSubtitleDesktop(): Promise<SubtitleSource | nu
     cues: loaded.cues,
     webvtt: loaded.webvtt,
   };
+}
+
+export async function pickExternalSubtitleDesktop(): Promise<SubtitleSource | null> {
+  if (!isTauriDesktop()) return null;
+  const { open } = await import('@tauri-apps/plugin-dialog');
+  const selected = await open({
+    multiple: false,
+    title: 'Load subtitle file (.srt or .vtt)',
+    filters: [{ name: 'Subtitles', extensions: ['srt', 'vtt'] }],
+  });
+  if (!selected || Array.isArray(selected)) return null;
+  return loadSubtitleFromPathDesktop(selected);
 }
 
 export async function parseBrowserSubtitleFile(file: File): Promise<SubtitleSource> {
@@ -348,12 +510,10 @@ export async function extractEmbeddedSubtitleDesktop(
   label: string,
 ): Promise<SubtitleSource> {
   const { invoke } = await import('@tauri-apps/api/core');
-  const loaded = await invoke<{
-    path: string;
-    label: string;
-    webvtt: string;
-    cues: Array<{ startSecs: number; endSecs: number; text: string }>;
-  }>('extract_embedded_subtitle', { mediaPath, streamIndex });
+  const loaded = await invoke<LoadedSubtitleDto>('extract_embedded_subtitle', {
+    mediaPath,
+    streamIndex,
+  });
   return {
     id: `emb-${streamIndex}`,
     label,
@@ -391,10 +551,15 @@ export function filterSupportedBrowserFiles(files: FileList | File[]): {
 } {
   const arr = Array.from(files);
   const mediaFiles = arr.filter((f) => isMediaFilename(f.name));
-  const subtitleFile =
-    arr.find((f) => {
-      const ext = extractExtension(f.name);
-      return ext === 'srt' || ext === 'vtt';
-    }) ?? null;
+  const subtitleFile = arr.find((f) => isSubtitleFilename(f.name)) ?? null;
   return { mediaFiles, subtitleFile };
+}
+
+export function partitionDroppedPaths(paths: readonly string[]): {
+  mediaPaths: string[];
+  subtitlePath: string | null;
+} {
+  const mediaPaths = paths.filter((p) => isMediaFilename(p));
+  const subtitlePath = paths.find((p) => isSubtitleFilename(p)) ?? null;
+  return { mediaPaths, subtitlePath };
 }
