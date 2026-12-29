@@ -1,0 +1,8 @@
+[package]
+name = "vlc-rust"
+version = "0.1.0"
+edition = "2024"
+license = "LGPL-2.1-or-later"
+description = "File-by-file pure-Rust port of videolan/vlc core engine and modules for MediaStrike"
+
+[dependencies]
