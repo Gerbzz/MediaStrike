@@ -650,11 +650,13 @@ mod tests {
     fn sleep_cmd() -> (&'static str, Vec<&'static str>) {
         #[cfg(windows)]
         {
-            ("cmd", vec!["/C", "ping -n 10 127.0.0.1 >nul"])
+            // Single-process stdin-blocking command (avoids cmd.exe -> ping.exe orphan grandchild
+            // that holds inherited stderr open for 9s after cmd.exe is killed).
+            ("findstr", vec!["^"])
         }
         #[cfg(not(windows))]
         {
-            ("/bin/sh", vec!["-c", "sleep 10"])
+            ("sleep", vec!["10"])
         }
     }
 
