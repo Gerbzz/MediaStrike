@@ -414,9 +414,28 @@ export function abLoopWrapTarget(loop: AbLoopRange, positionSecs: number): numbe
   return null;
 }
 
-export function shouldSuppressPlayerShortcuts(activeElementTag: string | null, isContentEditable = false): boolean {
+const RANGE_SLIDER_KEYS = new Set([
+  'ArrowLeft',
+  'ArrowRight',
+  'ArrowUp',
+  'ArrowDown',
+  'Home',
+  'End',
+  'PageUp',
+  'PageDown',
+]);
+
+export function shouldSuppressPlayerShortcuts(
+  activeElementTag: string | null,
+  isContentEditable = false,
+  inputType?: string | null,
+  key?: string | null,
+): boolean {
   if (isContentEditable) return true;
   if (!activeElementTag) return false;
   const upper = activeElementTag.toUpperCase();
+  if (upper === 'INPUT' && inputType?.toLowerCase() === 'range') {
+    return key ? RANGE_SLIDER_KEYS.has(key) : true;
+  }
   return upper === 'INPUT' || upper === 'TEXTAREA' || upper === 'SELECT';
 }

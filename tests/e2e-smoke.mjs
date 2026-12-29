@@ -278,6 +278,39 @@ function startServer(distDir, fixtureDir) {
   });
 }
 
+function startCorsAssetServer(fixtureDir) {
+  return new Promise((resolve) => {
+    const server = http.createServer((req, res) => {
+      const reqUrl = new URL(req.url || '/', 'http://127.0.0.1');
+      const filePath = path.join(fixtureDir, path.basename(decodeURIComponent(reqUrl.pathname)));
+      if (!fs.existsSync(filePath) || !fs.statSync(filePath).isFile()) {
+        res.writeHead(404, { 'Access-Control-Allow-Origin': '*' });
+        res.end('Not found');
+        return;
+      }
+      const stat = fs.statSync(filePath);
+      const ext = path.extname(filePath).toLowerCase();
+      const ct = MIME_TYPES[ext] || 'application/octet-stream';
+      const headers = {
+        'Content-Type': ct,
+        'Content-Length': stat.size,
+        'Accept-Ranges': 'bytes',
+        'Access-Control-Allow-Origin': '*',
+      };
+      if (req.method === 'HEAD') {
+        res.writeHead(200, headers);
+        res.end();
+        return;
+      }
+      res.writeHead(200, headers);
+      fs.createReadStream(filePath).pipe(res);
+    });
+    server.listen(0, '127.0.0.1', () => {
+      resolve({ server, corsBaseUrl: `http://127.0.0.1:${server.address().port}` });
+    });
+  });
+}
+
 async function runTests() {
   if (!fs.existsSync(path.join(DIST_DIR, 'index.html'))) {
     throw new Error('dist/index.html missing — run `npm run build` before `npm run test:e2e`.');
@@ -286,6 +319,7 @@ async function runTests() {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mediastrike-e2e-'));
   const fixtures = generateFixtures(tmpDir);
   const { server, baseUrl } = await startServer(DIST_DIR, tmpDir);
+  const { server: corsServer, corsBaseUrl } = await startCorsAssetServer(tmpDir);
   const executablePath = resolveBrowserExecutable();
 
   let browser;
@@ -314,9 +348,13 @@ async function runTests() {
     const page = await context.newPage();
 
     const consoleErrors = [];
+    const corsWarnings = [];
     const pageErrors = [];
     page.on('console', (msg) => {
       if (msg.type() === 'error') consoleErrors.push(msg.text());
+      if (/outputs zeroes|CORS access restrictions/i.test(msg.text())) {
+        corsWarnings.push(msg.text());
+      }
     });
     page.on('pageerror', (err) => {
       pageErrors.push(err.message || String(err));
@@ -428,11 +466,16 @@ async function runTests() {
       await tcBtn.click();
 
       // Verify REAL Web Audio AnalyserNode FFT spectrum on audible WAV vs paused vs silent WAV
+      // AND verify cross-origin CORS asset streaming (mirrors Tauri http://tauri.localhost -> http://asset.localhost!)
       await page.goto(
-        `${baseUrl}/?src=${encodeURIComponent('/fixtures/master-mix-24bit.wav')}`,
+        `${baseUrl}/?src=${encodeURIComponent(`${corsBaseUrl}/master-mix-24bit.wav`)}`,
         { waitUntil: 'networkidle' },
       );
       await page.waitForSelector('.ms-audio-stage');
+      // Craft Floor check: no eyebrow pill above Audio Stage <h2> heading
+      assert.equal(await page.locator('.ms-audio-stage h2.ms-audio-title').count(), 1);
+      assert.equal(await page.locator('.ms-audio-stage .ms-badge').count(), 0, 'No eyebrow pill allowed above Audio Stage heading');
+
       await page.waitForFunction(() => {
         const v = document.querySelector('video');
         return v && v.readyState >= 2 && v.duration > 3;
@@ -441,7 +484,7 @@ async function runTests() {
         await page.locator('.ms-play-hero').click();
       }
 
-      // Wait for real non-zero FFT energy from the 220..3520 Hz WAV chord
+      // Wait for real non-zero FFT energy across cross-origin CORS WAV stream
       await page.waitForFunction(() => {
         const el = document.querySelector('.ms-spectrum-bars');
         return el && Number(el.getAttribute('data-spectrum-energy') || '0') > 0;
@@ -449,7 +492,8 @@ async function runTests() {
       const liveEnergy = Number(
         await page.locator('.ms-spectrum-bars').getAttribute('data-spectrum-energy'),
       );
-      assert.ok(liveEnergy > 0, `Expected real non-zero FFT spectrum energy on tone WAV, got ${liveEnergy}`);
+      assert.ok(liveEnergy > 0, `Expected real non-zero cross-origin FFT spectrum energy on tone WAV, got ${liveEnergy}`);
+      assert.deepEqual(corsWarnings, [], `Unexpected Web Audio CORS zeroing warnings: ${corsWarnings.join(' | ')}`);
 
       // Pause and verify spectrum drops honestly to 0 (no fake wave motion!)
       await page.locator('.ms-play-hero').click();
@@ -777,6 +821,12 @@ async function runTests() {
       await page.keyboard.press('b');
       await page.waitForSelector('button.ms-scrub-mark');
 
+      // ARIA integrity: NO interactive <button> nested inside role="slider"!
+      const sliderNestedButtons = await page.evaluate(
+        () => document.querySelectorAll('[role="slider"] button').length,
+      );
+      assert.equal(sliderNestedButtons, 0, 'Bookmark buttons must live outside role="slider"');
+
       await page.evaluate(() => {
         const v = document.querySelector('video');
         if (v) {
@@ -845,9 +895,42 @@ async function runTests() {
       const restoredToTrigger = await speedTrigger.evaluate((el) => document.activeElement === el);
       assert.equal(restoredToTrigger, true, 'Escape from menu must restore focus to trigger button');
 
+      // Keyboard-only user reaches and triggers +0.1s inside Captions popover via Tab (zero mouse clicks!)
+      const captionsTrigger = page.locator('button.ms-captions-btn');
+      await captionsTrigger.focus();
+      await page.keyboard.press('ArrowDown');
+      await page.waitForSelector('.ms-popover[role="dialog"]');
+      let reachedPlusSync = false;
+      for (let stepIdx = 0; stepIdx < 12; stepIdx++) {
+        await page.keyboard.press('Tab');
+        const label = await page.evaluate(() => document.activeElement?.getAttribute('aria-label') || '');
+        if (label === 'Shift captions 0.1 seconds later') {
+          reachedPlusSync = true;
+          break;
+        }
+      }
+      assert.equal(reachedPlusSync, true, 'Keyboard Tab navigation must reach +0.1s sync button in Captions popover');
+      await page.keyboard.press('Enter');
+      assert.ok((await page.locator('.ms-popover-sync').innerText()).includes('+0.1s'));
+      await page.keyboard.press('Escape');
+      assert.equal(await page.locator('.ms-popover[role="dialog"]').count(), 0);
+      assert.equal(
+        await captionsTrigger.evaluate((el) => document.activeElement === el),
+        true,
+        'Escape from Captions popover must restore focus to Captions trigger',
+      );
+
+      // Volume slider focus must NOT trap global Space/K/B shortcuts
+      const volSlider = page.locator('input[type="range"][aria-label="Volume"]');
+      await volSlider.focus();
+      await page.keyboard.press('b');
+      assert.equal(await page.locator('button.ms-scrub-mark').count(), 1, 'B shortcut must still fire while Volume slider is focused');
+      await page.locator('button[aria-label="Remove Mark 1"]').click();
+
       // Native <dialog> Shortcuts modal: blocks global playback/bookmark shortcuts behind modal!
       await page.locator('button[aria-label="Keyboard shortcuts"]').click();
       await page.waitForSelector('dialog.ms-dialog[open]');
+      assert.ok((await page.locator('h1').count()) <= 1, 'Modal must not create a duplicate <h1> landmark');
       const timeBeforeModalKeys = await page.evaluate(() => document.querySelector('video')?.currentTime ?? 0);
       await page.keyboard.press('b');
       await page.keyboard.press('l');
@@ -910,13 +993,49 @@ async function runTests() {
       );
     });
 
+    // -------------------------------------------------------------------------
+    // FLOW 9: Virtualized >60-item scrolled-then-filtered queue (zero blank-list bug)
+    // -------------------------------------------------------------------------
+    await step('9. Virtualized 110-item queue scrolled to bottom then filtered to 75 items stays visible', async () => {
+      await page.evaluate(() => localStorage.clear());
+      const params = new URLSearchParams();
+      for (let i = 1; i <= 75; i++) {
+        params.append('src', `/fixtures/studio-reel-1080p.mp4?take=${i}`);
+      }
+      for (let i = 1; i <= 35; i++) {
+        params.append('src', `/fixtures/interview-cut-02.mp4?cut=${i}`);
+      }
+      await page.goto(`${baseUrl}/?${params.toString()}`, { waitUntil: 'networkidle' });
+      await page.locator('.ms-topbar button:has-text("Queue")').click();
+      await page.waitForSelector('aside[aria-label="Session queue"]');
+
+      // Scroll virtualized 110-item queue all the way to the bottom
+      const scroller = page.locator('aside[aria-label="Session queue"] .ms-panel-scroll');
+      await scroller.evaluate((el) => {
+        el.scrollTop = el.scrollHeight;
+        el.dispatchEvent(new Event('scroll'));
+      });
+      await page.waitForTimeout(80);
+
+      // Filter down to 75 items (still > 60 virtualization threshold!) -> must clamp scrollTop and render rows!
+      await page.locator('input[aria-label="Filter queue"]').fill('studio-reel');
+      await page.waitForTimeout(100);
+      const renderedRows = await page.locator('aside[aria-label="Session queue"] .ms-track-item').count();
+      assert.ok(renderedRows > 0, `Filtered virtualized queue must never render empty (got ${renderedRows} rows)`);
+      assert.ok(
+        (await page.locator('aside[aria-label="Session queue"] .ms-subbar').innerText()).includes('75 of 110'),
+      );
+    });
+
+    assert.deepEqual(corsWarnings, [], `Unexpected CORS warnings: ${corsWarnings.join(' | ')}`);
     assert.deepEqual(consoleErrors, [], `Unexpected console errors: ${consoleErrors.join(' | ')}`);
     assert.deepEqual(pageErrors, [], `Unexpected runtime page errors: ${pageErrors.join(' | ')}`);
 
-    console.log(`\nALL ${results.length}/${results.length} E2E SMOKE FLOWS PASSED (0 console/page errors).`);
+    console.log(`\nALL ${results.length}/${results.length} E2E SMOKE FLOWS PASSED (0 console/page/CORS errors).`);
   } finally {
     if (browser) await browser.close();
     server.close();
+    corsServer.close();
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 }

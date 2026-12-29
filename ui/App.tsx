@@ -85,7 +85,11 @@ export function App() {
   const lastOpenedDrawerRef = useRef<'left' | 'right'>('right');
 
   const [queue, setQueue] = useState<SessionQueue>(() => new SessionQueue());
+  const queueRef = useRef<SessionQueue>(queue);
+  queueRef.current = queue;
   const [prefs, setPrefs] = useState<StudioSessionPrefs>(DEFAULT_PREFS);
+  const prefsRef = useRef<StudioSessionPrefs>(prefs);
+  prefsRef.current = prefs;
   const [configDir, setConfigDir] = useState<string>('%APPDATA%\\MediaStrike');
   const [viewportWidth, setViewportWidth] = useState<number>(() =>
     typeof window !== 'undefined' ? window.innerWidth : 1340,
@@ -104,6 +108,8 @@ export function App() {
   const [resolvedUrlSize, setResolvedUrlSize] = useState<number | undefined>(undefined);
 
   const [focusView, setFocusView] = useState(false);
+  const focusViewRef = useRef<boolean>(focusView);
+  focusViewRef.current = focusView;
   const [statusText, setStatusText] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [dragActive, setDragActive] = useState(false);
@@ -202,15 +208,14 @@ export function App() {
     void setWindowTitle(title);
   }, [activeTrack?.name]);
 
-  // Persist user preferences cleanly
+  // Persist user preferences cleanly outside state updaters (React 19 StrictMode pure)
   const updatePrefs = useCallback((patch: Partial<StudioSessionPrefs>) => {
     if (patch.showLeftPanel === true) lastOpenedDrawerRef.current = 'left';
     if (patch.showQueuePanel === true) lastOpenedDrawerRef.current = 'right';
-    setPrefs((prev) => {
-      const next = { ...prev, ...patch };
-      void persistSessionPrefs(next);
-      return next;
-    });
+    const next = { ...prefsRef.current, ...patch };
+    prefsRef.current = next;
+    setPrefs(next);
+    void persistSessionPrefs(next);
   }, []);
 
   // Bootstrap desktop launch state, restore lastFolder, or load URL query fixtures
@@ -220,6 +225,7 @@ export function App() {
       try {
         const init = await loadInitialDesktopState();
         if (cancelled) return;
+        prefsRef.current = init.prefs;
         setPrefs(init.prefs);
         setConfigDir(init.configDir);
 
@@ -231,7 +237,9 @@ export function App() {
           nextQ.enqueue(init.tracks);
           nextQ.select(init.currentIndex ?? 0);
           initialTrackId = nextQ.currentItem()?.id ?? null;
+          queueRef.current = nextQ;
           setQueue(nextQ);
+          focusViewRef.current = init.focusView;
           setFocusView(init.focusView);
           flashStatus(`Loaded ${nextQ.currentItem()?.name ?? 'media'}`);
         } else {
@@ -245,10 +253,13 @@ export function App() {
             nextQ.enqueue(items);
             nextQ.select(0);
             initialTrackId = items[0]?.id ?? null;
+            queueRef.current = nextQ;
             setQueue(nextQ);
+            focusViewRef.current = queryFocus;
             setFocusView(queryFocus);
             flashStatus(`Loaded ${items[0].name}`);
           } else {
+            queueRef.current = nextQ;
             setQueue(nextQ);
           }
         }
@@ -481,53 +492,96 @@ export function App() {
     };
   }, [resizingSide, layout.showLeft, layout.showRight, layout.leftWidth, layout.rightWidth]);
 
+  const hydrateSizesFromSnapshot = useCallback(
+    (snapshot: Awaited<ReturnType<typeof syncEnqueuePathsDesktop>>) => {
+      if (!snapshot || snapshot.items.length === 0) return;
+      const sizeByPath = new Map<string, number>();
+      for (const entry of snapshot.items) {
+        if (typeof entry.sizeBytes === 'number' && entry.sizeBytes >= 0) {
+          sizeByPath.set(entry.path, entry.sizeBytes);
+        }
+      }
+      if (sizeByPath.size === 0) return;
+      const cur = queueRef.current;
+      let changed = false;
+      const next = cur.clone();
+      const updatedItems = next.items().map((item) => {
+        if (item.sizeBytes === undefined) {
+          const sz = sizeByPath.get(item.path);
+          if (sz !== undefined) {
+            changed = true;
+            return { ...item, sizeBytes: sz };
+          }
+        }
+        return item;
+      });
+      if (changed) {
+        const rebuilt = new SessionQueue();
+        rebuilt.setRepeat(next.repeat());
+        rebuilt.enqueue(updatedItems);
+        const currIdx = next.current();
+        if (currIdx !== null) rebuilt.select(currIdx);
+        queueRef.current = rebuilt;
+        setQueue(rebuilt);
+      }
+    },
+    [],
+  );
+
   const enqueueTracks = useCallback(
-    (tracks: MediaTrackItem[], playNew: boolean): MediaTrackItem | null => {
+    (tracks: MediaTrackItem[], playNew: boolean, syncDesktop = true): MediaTrackItem | null => {
       if (tracks.length === 0) {
         setError('No supported local media files were selected');
         return null;
       }
+
+      const next = queueRef.current.clone();
+      const { firstAdded, truncated } = next.enqueue(tracks);
+      if (firstAdded === null) {
+        setError('The session queue is full (1,000 files)');
+        return null;
+      }
+
       registerBlobTracks(tracks);
-      void syncEnqueuePathsDesktop(
-        tracks.map((t) => t.path),
-        playNew,
-      );
+
+      if (truncated) {
+        setError('The session queue reached its 1,000-file limit');
+      } else {
+        setError(null);
+      }
 
       let activatedTrack: MediaTrackItem | null = null;
-      setQueue((prev) => {
-        const next = prev.clone();
-        const { firstAdded, truncated } = next.enqueue(tracks);
-        if (firstAdded === null) {
-          setError('The session queue is full (1,000 files)');
-          return prev;
-        }
-        if (truncated) {
-          setError('The session queue reached its 1,000-file limit');
-        } else {
-          setError(null);
-        }
-        if (playNew || next.current() === null) {
-          next.select(firstAdded);
-          const chosen = next.currentItem();
-          if (chosen) {
-            activatedTrack = chosen;
-            flashStatus(`Playing ${chosen.name}`);
-            if (!chosen.path.startsWith('blob:')) {
-              const recent = [
-                chosen.path,
-                ...prefs.recentFiles.filter((p) => p !== chosen.path),
-              ].slice(0, 12);
-              updatePrefs({ recentFiles: recent });
-            }
+      if (playNew || next.current() === null) {
+        next.select(firstAdded);
+        const chosen = next.currentItem();
+        if (chosen) {
+          activatedTrack = chosen;
+          flashStatus(`Playing ${chosen.name}`);
+          if (!chosen.path.startsWith('blob:')) {
+            const recent = [
+              chosen.path,
+              ...prefsRef.current.recentFiles.filter((p) => p !== chosen.path),
+            ].slice(0, 12);
+            updatePrefs({ recentFiles: recent });
           }
-        } else {
-          flashStatus(`Added ${tracks.length} file${tracks.length === 1 ? '' : 's'} to queue`);
         }
-        return next;
-      });
+      } else {
+        flashStatus(`Added ${tracks.length} file${tracks.length === 1 ? '' : 's'} to queue`);
+      }
+
+      queueRef.current = next;
+      setQueue(next);
+
+      if (syncDesktop) {
+        void syncEnqueuePathsDesktop(
+          tracks.map((t) => t.path),
+          playNew,
+        ).then((snapshot) => hydrateSizesFromSnapshot(snapshot));
+      }
+
       return activatedTrack ?? tracks[0] ?? null;
     },
-    [prefs.recentFiles, updatePrefs, flashStatus, registerBlobTracks],
+    [updatePrefs, flashStatus, registerBlobTracks, hydrateSizesFromSnapshot],
   );
 
   // Subscribe to Tauri 2 native OS drag-and-drop events (fixes broken Windows Explorer file drops)
@@ -677,32 +731,31 @@ export function App() {
   );
 
   const handleSelectTrack = useCallback(
-    (index: number) => {
-      void syncQueueSelectDesktop(index);
-      setQueue((prev) => {
-        const next = prev.clone();
-        if (next.select(index)) {
-          const item = next.currentItem();
-          if (item) flashStatus(`Playing ${item.name}`);
-          setError(null);
-        }
-        return next;
-      });
+    (index: number, syncDesktop = true) => {
+      const next = queueRef.current.clone();
+      if (!next.select(index)) return;
+      queueRef.current = next;
+      setQueue(next);
+      if (syncDesktop) {
+        void syncQueueSelectDesktop(index);
+      }
+      const item = next.currentItem();
+      if (item) flashStatus(`Playing ${item.name}`);
+      setError(null);
     },
     [flashStatus],
   );
 
   const handleNextTrack = useCallback(() => {
+    const nextIdx = queueRef.current.nextIndex();
+    if (nextIdx === null) return;
+    const next = queueRef.current.clone();
+    next.select(nextIdx);
+    queueRef.current = next;
+    setQueue(next);
     void syncQueueStepDesktop('next');
-    setQueue((prev) => {
-      const nextIdx = prev.nextIndex();
-      if (nextIdx === null) return prev;
-      const next = prev.clone();
-      next.select(nextIdx);
-      const item = next.currentItem();
-      if (item) flashStatus(`Playing ${item.name}`);
-      return next;
-    });
+    const item = next.currentItem();
+    if (item) flashStatus(`Playing ${item.name}`);
   }, [flashStatus]);
 
   const handlePrevTrack = useCallback(() => {
@@ -711,26 +764,26 @@ export function App() {
       handleSeekCommit(0);
       return;
     }
+    const prevIdx = queueRef.current.previousIndex();
+    if (prevIdx === null) {
+      if (el) el.currentTime = 0;
+      return;
+    }
+    const next = queueRef.current.clone();
+    next.select(prevIdx);
+    queueRef.current = next;
+    setQueue(next);
     void syncQueueStepDesktop('prev');
-    setQueue((prev) => {
-      const prevIdx = prev.previousIndex();
-      if (prevIdx === null) {
-        if (el) el.currentTime = 0;
-        return prev;
-      }
-      const next = prev.clone();
-      next.select(prevIdx);
-      const item = next.currentItem();
-      if (item) flashStatus(`Playing ${item.name}`);
-      return next;
-    });
+    const item = next.currentItem();
+    if (item) flashStatus(`Playing ${item.name}`);
   }, [handleSeekCommit, flashStatus]);
 
   const handleEnded = useCallback(() => {
     void syncQueueStepDesktop('finished');
-    const finishIdx = queue.finishedIndex();
+    const curQ = queueRef.current;
+    const finishIdx = curQ.finishedIndex();
     if (finishIdx !== null) {
-      if (finishIdx === queue.current()) {
+      if (finishIdx === curQ.current()) {
         const el = mediaRef.current;
         if (el) {
           el.currentTime = 0;
@@ -738,13 +791,13 @@ export function App() {
           flashStatus(`Replaying ${activeTrack?.name ?? 'track'}`);
         }
       } else {
-        handleSelectTrack(finishIdx);
+        handleSelectTrack(finishIdx, false);
       }
     } else {
       setPlaying(false);
       flashStatus('Finished');
     }
-  }, [queue, activeTrack?.name, handleSelectTrack, flashStatus]);
+  }, [activeTrack?.name, handleSelectTrack, flashStatus]);
 
   const handleToggleMute = useCallback(() => {
     updatePrefs({ muted: !prefs.muted });
@@ -776,21 +829,19 @@ export function App() {
   }, [prefs.speed, handleSelectSpeed]);
 
   const handleCycleRepeat = useCallback(() => {
+    const next = queueRef.current.clone();
+    const mode: RepeatMode = next.cycleRepeat();
+    queueRef.current = next;
+    setQueue(next);
     void syncQueueCycleRepeatDesktop();
-    setQueue((prev) => {
-      const next = prev.clone();
-      const mode: RepeatMode = next.cycleRepeat();
-      updatePrefs({ repeat: mode });
-      return next;
-    });
+    updatePrefs({ repeat: mode });
   }, [updatePrefs]);
 
   const handleToggleFocus = useCallback(() => {
-    setFocusView((prev) => {
-      const next = !prev;
-      void setDesktopFullscreen(next);
-      return next;
-    });
+    const next = !focusViewRef.current;
+    focusViewRef.current = next;
+    setFocusView(next);
+    void setDesktopFullscreen(next);
   }, []);
 
   const handleLoadExternalSubtitle = useCallback(async () => {
@@ -869,10 +920,13 @@ export function App() {
       }
 
       const activeEl = document.activeElement as HTMLElement | null;
+      const inputType = activeEl instanceof HTMLInputElement ? activeEl.type : null;
       if (
         shouldSuppressPlayerShortcuts(
           activeEl?.tagName ?? null,
           Boolean(activeEl?.isContentEditable),
+          inputType,
+          e.key,
         )
       ) {
         return;
@@ -1357,20 +1411,31 @@ export function App() {
               bookmarks={bookmarks}
               onChooseFolder={() => void handleChooseFolder()}
               onPlayFolderItem={(item) => {
-                void syncOpenOrSelectPathDesktop(item.path);
-                const existing = queue
+                const desktopSync = syncOpenOrSelectPathDesktop(item.path);
+                const existing = queueRef.current
                   .items()
                   .findIndex((q) => q.path === item.path && q.name === item.name);
                 if (existing >= 0) {
-                  handleSelectTrack(existing);
+                  handleSelectTrack(existing, false);
                 } else {
-                  enqueueTracks([item], true);
+                  enqueueTracks([item], true, false);
                 }
+                void desktopSync.then((snapshot) => hydrateSizesFromSnapshot(snapshot));
               }}
               onOpenRecentPath={async (path) => {
-                void syncOpenOrSelectPathDesktop(path);
-                const track = await createTrackFromPath(path);
-                enqueueTracks([track], true);
+                const snapshot = await syncOpenOrSelectPathDesktop(path);
+                const existing = queueRef.current
+                  .items()
+                  .findIndex((q) => q.path === path);
+                if (existing >= 0) {
+                  handleSelectTrack(existing, false);
+                  hydrateSizesFromSnapshot(snapshot);
+                  return;
+                }
+                const matchedSize =
+                  snapshot?.items.find((entry) => entry.path === path)?.sizeBytes ?? undefined;
+                const track = await createTrackFromPath(path, matchedSize);
+                enqueueTracks([track], true, false);
               }}
               onAdjustSubtitleOffset={adjustSubtitleOffset}
               onSetLoopA={() => {
@@ -1490,30 +1555,27 @@ export function App() {
               onSelectTrack={handleSelectTrack}
               onAddFiles={() => void handleOpenFiles(false)}
               onRemoveTrack={(idx) => {
+                const next = queueRef.current.clone();
+                next.remove(idx);
+                queueRef.current = next;
+                setQueue(next);
                 void syncQueueRemoveDesktop(idx);
-                setQueue((prev) => {
-                  const next = prev.clone();
-                  next.remove(idx);
-                  revokeUnusedBlobs(next.items(), folderItems);
-                  return next;
-                });
+                revokeUnusedBlobs(next.items(), folderItems);
               }}
               onMoveTrack={(from, to) => {
+                const next = queueRef.current.clone();
+                next.move(from, to);
+                queueRef.current = next;
+                setQueue(next);
                 void syncQueueMoveDesktop(from, to);
-                setQueue((prev) => {
-                  const next = prev.clone();
-                  next.move(from, to);
-                  return next;
-                });
               }}
               onClearQueue={() => {
+                const next = queueRef.current.clone();
+                next.clear();
+                queueRef.current = next;
+                setQueue(next);
                 void syncQueueClearDesktop();
-                setQueue((prev) => {
-                  const next = prev.clone();
-                  next.clear();
-                  revokeUnusedBlobs(next.items(), folderItems);
-                  return next;
-                });
+                revokeUnusedBlobs(next.items(), folderItems);
                 setError(null);
                 flashStatus('Cleared session queue');
               }}

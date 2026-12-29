@@ -26,6 +26,7 @@ import {
   validateRate,
   type MediaTrackItem,
 } from '../ui/core/playerCore.ts';
+import { computeVirtualSlice } from '../ui/core/useVirtualWindow.ts';
 
 function makeTrack(name: string): MediaTrackItem {
   return {
@@ -180,9 +181,27 @@ describe('Playback speed presets, A-B loop, media extensions, and shortcut focus
     assert.equal(isMediaFilename('malware.exe'), false);
 
     assert.equal(shouldSuppressPlayerShortcuts('INPUT', false), true);
+    assert.equal(shouldSuppressPlayerShortcuts('INPUT', false, 'text', ' '), true);
+    assert.equal(shouldSuppressPlayerShortcuts('INPUT', false, 'range', ' '), false);
+    assert.equal(shouldSuppressPlayerShortcuts('INPUT', false, 'range', 'k'), false);
+    assert.equal(shouldSuppressPlayerShortcuts('INPUT', false, 'range', 'ArrowRight'), true);
+    assert.equal(shouldSuppressPlayerShortcuts('INPUT', false, 'range', 'Home'), true);
     assert.equal(shouldSuppressPlayerShortcuts('TEXTAREA', false), true);
     assert.equal(shouldSuppressPlayerShortcuts('DIV', false), false);
     assert.equal(shouldSuppressPlayerShortcuts('DIV', true), true);
+
+    // Virtual window clamps stale scrollTop cleanly when a scrolled >60-item list is filtered
+    const slice = computeVirtualSlice({
+      count: 75,
+      rowHeight: 41,
+      scrollTop: 5000,
+      viewportHeight: 480,
+      overscan: 8,
+      threshold: 60,
+    });
+    assert.equal(slice.virtualized, true);
+    assert.ok(slice.startIndex < slice.endIndex, 'Filtered virtual window must never be empty');
+    assert.equal(slice.endIndex, 75);
 
     assert.equal(extractExtension('C:\\Clips\\highlight.MKV'), 'mkv');
     assert.equal(fileLabel('C:\\Clips\\highlight.MKV'), 'highlight.MKV');
@@ -235,7 +254,11 @@ describe('PWDS Dark-Studio WCAG AA contrast & strike-app.json launcher contract'
     assert.ok(contrastRatio(textSecondary, bgPanel) >= 6.0);
     assert.ok(contrastRatio(textMuted, bgBase) >= 4.5);
     assert.ok(contrastRatio(textMuted, bgPanel) >= 4.5);
-    assert.ok(contrastRatio(textDisabled, bgDisabled) >= 4.5);
+    const disabledContrast = contrastRatio(textDisabled, bgDisabled);
+    assert.ok(
+      disabledContrast >= 2.6 && disabledContrast <= 3.8,
+      `Disabled ink should read unmistakably dimmed below secondary/muted text (got ${disabledContrast.toFixed(2)}:1)`,
+    );
     assert.ok(contrastRatio(onAccent, accent) >= 6.5);
     assert.ok(contrastRatio(border, bgChrome) >= 1.35);
     assert.ok(contrastRatio(border, bgPanel) >= 1.30);

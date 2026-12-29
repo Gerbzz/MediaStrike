@@ -369,7 +369,7 @@ async function main() {
     await page.locator('.ms-topbar button:has-text("Inspector")').click();
     await page.waitForSelector('aside[aria-label="Stream inspector and marks"]');
     await page.locator('button.ms-captions-btn').click();
-    await page.waitForSelector('.ms-popover[role="menu"]');
+    await page.waitForSelector('.ms-popover[role="dialog"]');
     await page.waitForTimeout(150);
     await saveShot(page, 'mediastrike-inspector.png', true);
     await page.keyboard.press('Escape');

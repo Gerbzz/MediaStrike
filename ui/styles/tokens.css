@@ -50,13 +50,13 @@
   --ms-bg-elevated: #202532;
   --ms-bg-hover: #293040;
   --ms-bg-active: #323a4d;
-  --ms-bg-disabled: #171b24;
+  --ms-bg-disabled: #12151d;
 
   /* Crisp Architectural Hairlines (> 1.4:1 separation against chrome & panels) */
   --ms-border-subtle: #262c3b;
   --ms-border: #323a4c;
   --ms-border-strong: #49536b;
-  --ms-border-disabled: #242a38;
+  --ms-border-disabled: #202634;
 
   /* Official Strike Orange Accent & MediaStrike Geometric Cyan */
   --ms-accent: #f97316;
@@ -76,7 +76,7 @@
   --ms-text-bright: #ffffff;
   --ms-text-secondary: #a8b1c4;
   --ms-text-muted: #9099ae;
-  --ms-text-disabled: #8a94aa;
+  --ms-text-disabled: #5d677d;
 
   /* Semantic Status & Overlays */
   --ms-danger: #ef4444;

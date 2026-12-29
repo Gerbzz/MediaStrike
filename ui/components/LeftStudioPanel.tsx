@@ -50,7 +50,7 @@ interface LeftStudioPanelProps {
   onDeleteBookmark: (id: string) => void;
 }
 
-const FOLDER_ROW_HEIGHT = 41;
+const FOLDER_ROW_HEIGHT = 48;
 
 export function LeftStudioPanel({
   width,
@@ -118,6 +118,25 @@ export function LeftStudioPanel({
     }
     if (probingMedia) return 'Probing stream…';
     return `${activeTrack.extension} · ffprobe unavailable`;
+  })();
+
+  const audioStreamSummary = (() => {
+    if (!activeTrack) return null;
+    if (probedInfo?.audioCodec) {
+      const parts = [probedInfo.audioCodec];
+      if (probedInfo.sampleRateHz) {
+        const khz = (probedInfo.sampleRateHz / 1000).toFixed(1).replace(/\.0$/, '');
+        parts.push(`${khz} kHz`);
+      }
+      if (probedInfo.channels) {
+        parts.push(probedInfo.channels === 2 ? 'Stereo' : probedInfo.channels === 1 ? 'Mono' : `${probedInfo.channels}ch`);
+      }
+      return parts.join(' · ');
+    }
+    if (probingMedia) return 'Probing stream…';
+    return activeTrack.audioOnly
+      ? `${activeTrack.extension} · ffprobe unavailable`
+      : 'ffprobe unavailable';
   })();
 
   const formattedOffset =
@@ -247,7 +266,7 @@ export function LeftStudioPanel({
                     return (
                       <li
                         key={item.id}
-                        className={`ms-track-item ${isActive ? 'ms-track-item-active' : ''}`}
+                        className={`ms-track-item ms-folder-row ${isActive ? 'ms-track-item-active' : ''}`}
                       >
                         <button
                           type="button"
@@ -364,10 +383,18 @@ export function LeftStudioPanel({
                   )}
 
                   <dt className="ms-kv-key">Audio</dt>
+                  <dd className="ms-kv-val">{audioStreamSummary}</dd>
+
+                  {probedInfo?.bitrateKbps !== undefined && (
+                    <>
+                      <dt className="ms-kv-key">Bitrate</dt>
+                      <dd className="ms-kv-val">{probedInfo.bitrateKbps} kbps</dd>
+                    </>
+                  )}
+
+                  <dt className="ms-kv-key">Output</dt>
                   <dd className="ms-kv-val">
-                    {muted
-                      ? `Muted (${Math.round(volume * 100)}%)`
-                      : `${probedInfo?.audioCodec ? `${probedInfo.audioCodec} · ` : ''}${Math.round(volume * 100)}%`}
+                    {muted ? `Muted (${Math.round(volume * 100)}%)` : `${Math.round(volume * 100)}%`}
                   </dd>
 
                   <dt className="ms-kv-key">Speed</dt>

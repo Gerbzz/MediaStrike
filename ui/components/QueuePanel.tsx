@@ -231,7 +231,7 @@ export function QueuePanel({
                 return (
                   <li
                     key={item.id}
-                    className={`ms-track-item ${isActive ? 'ms-track-item-active' : ''} ${isDragOver ? 'ms-track-item-dragover' : ''}`}
+                    className={`ms-track-item ms-queue-row ${isActive ? 'ms-track-item-active' : ''} ${isDragOver ? 'ms-track-item-dragover' : ''}`}
                     draggable={canDragReorder}
                     onDragStart={(e) => {
                       if (!canDragReorder) return;

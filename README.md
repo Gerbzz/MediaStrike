@@ -52,7 +52,7 @@
     <td width="50%" valign="top">
       <a href="docs/assets/mediastrike-focus-view.png"><img src="docs/assets/mediastrike-focus-view.png" width="100%" alt="MediaStrike Focus theater view hiding side rails for full-width captioned playback" /></a>
       <br/><strong>Focus theater view (<kbd>F11</kbd>)</strong><br/>
-      Collapse both side drawers with <kbd>F11</kbd> or double-click for edge-to-edge playback with frosted captions and a compact transport bar.
+      Collapse both side drawers with <kbd>F11</kbd> or double-click for edge-to-edge playback with video-anchored captions and a compact transport bar.
     </td>
   </tr>
   <tr>

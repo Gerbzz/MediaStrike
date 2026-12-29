@@ -65,13 +65,21 @@ export const DEFAULT_PREFS: StudioSessionPrefs = {
   lastFolder: null,
 };
 
-interface QueueEntryDto {
+export interface QueueEntryDto {
   index: number;
   path: string;
   name: string;
   extension: string;
   audioOnly: boolean;
   sizeBytes?: number | null;
+}
+
+export interface QueueSnapshotDto {
+  items: QueueEntryDto[];
+  current: number | null;
+  repeat: string;
+  maxItems: number;
+  warning: string | null;
 }
 
 interface LoadedSubtitleDto {
@@ -313,25 +321,30 @@ export async function subscribeDesktopDragDrop(handlers: {
   }
 }
 
-export async function syncEnqueuePathsDesktop(paths: string[], playNew: boolean): Promise<void> {
-  if (!isTauriDesktop()) return;
+export async function syncEnqueuePathsDesktop(
+  paths: string[],
+  playNew: boolean,
+): Promise<QueueSnapshotDto | null> {
+  if (!isTauriDesktop()) return null;
   const localPaths = paths.filter((p) => !p.startsWith('blob:') && !p.startsWith('http'));
-  if (localPaths.length === 0) return;
+  if (localPaths.length === 0) return null;
   try {
     const { invoke } = await import('@tauri-apps/api/core');
-    await invoke('enqueue_paths', { paths: localPaths, playNew });
+    return await invoke<QueueSnapshotDto>('enqueue_paths', { paths: localPaths, playNew });
   } catch {
-    // Frontend queue already enforces deterministic state.
+    return null;
   }
 }
 
-export async function syncOpenOrSelectPathDesktop(path: string): Promise<void> {
-  if (!isTauriDesktop() || path.startsWith('blob:') || path.startsWith('http')) return;
+export async function syncOpenOrSelectPathDesktop(
+  path: string,
+): Promise<QueueSnapshotDto | null> {
+  if (!isTauriDesktop() || path.startsWith('blob:') || path.startsWith('http')) return null;
   try {
     const { invoke } = await import('@tauri-apps/api/core');
-    await invoke('open_or_select_path', { path });
+    return await invoke<QueueSnapshotDto>('open_or_select_path', { path });
   } catch {
-    // Non-fatal sync error.
+    return null;
   }
 }
 

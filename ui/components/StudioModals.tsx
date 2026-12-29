@@ -118,9 +118,9 @@ export function ShortcutsModal({ open, onClose }: ShortcutsModalProps) {
     <ModalDialogShell open={open} onClose={onClose} titleId={titleId}>
       <div className="ms-modal-body">
         <div className="ms-modal-header">
-          <h1 id={titleId} className="ms-modal-title">
+          <h2 id={titleId} className="ms-modal-title">
             Keyboard shortcuts
-          </h1>
+          </h2>
           <button
             type="button"
             autoFocus
@@ -135,7 +135,7 @@ export function ShortcutsModal({ open, onClose }: ShortcutsModalProps) {
         <div className="ms-shortcut-grid">
           {SHORTCUT_GROUPS.map((group) => (
             <div key={group.title} className="ms-shortcut-section">
-              <h2>{group.title}</h2>
+              <h3>{group.title}</h3>
               <div className="ms-shortcut-list">
                 {group.items.map((item) => (
                   <div key={item.key} className="ms-shortcut-row">
@@ -178,9 +178,9 @@ export function AboutModal({ open, configDir, onClose }: AboutModalProps) {
 
         <MediaStrikeBrandMark className="ms-empty-logo" />
         <div style={{ display: 'flex', flexDirection: 'column', gap: 4, alignItems: 'center' }}>
-          <h1 id={titleId} className="ms-modal-title" style={{ fontSize: 18 }}>
+          <h2 id={titleId} className="ms-modal-title" style={{ fontSize: 18 }}>
             MediaStrike
-          </h1>
+          </h2>
           <span style={{ color: 'var(--ms-text-secondary)', fontSize: 12.5 }}>
             Local video &amp; audio screening player · Version 0.2.0
           </span>

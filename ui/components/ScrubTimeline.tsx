@@ -117,72 +117,79 @@ export function ScrubTimeline({
       : null;
 
   return (
-    <div
-      ref={containerRef}
-      role="slider"
-      aria-label="Playback timeline"
-      aria-valuemin={0}
-      aria-valuemax={Math.round(duration)}
-      aria-valuenow={Math.round(effectivePosition)}
-      aria-valuetext={formatTimePrecise(effectivePosition)}
-      tabIndex={disabled ? -1 : 0}
-      className={`ms-scrub-container ${disabled || duration <= 0 ? 'ms-scrub-container-disabled' : ''} ${dragging ? 'ms-scrub-dragging' : ''}`}
-      onPointerDown={handlePointerDown}
-      onPointerMove={handlePointerMove}
-      onPointerUp={handlePointerUp}
-      onPointerCancel={handlePointerCancel}
-      onPointerLeave={() => {
-        if (!dragging) {
-          setHoverFraction(null);
-          setHoveredMark(null);
-        }
-      }}
-      onKeyDown={(e) => {
-        if (disabled || duration <= 0) return;
-        if (e.key === 'ArrowLeft') {
-          e.preventDefault();
-          e.stopPropagation();
-          onSeekCommit(Math.max(0, position - 5));
-        } else if (e.key === 'ArrowRight') {
-          e.preventDefault();
-          e.stopPropagation();
-          onSeekCommit(Math.min(duration, position + 5));
-        } else if (e.key === 'Home') {
-          e.preventDefault();
-          e.stopPropagation();
-          onSeekCommit(0);
-        } else if (e.key === 'End') {
-          e.preventDefault();
-          e.stopPropagation();
-          onSeekCommit(duration);
-        }
-      }}
-    >
-      {tooltipFraction !== null && tooltipText && duration > 0 && !disabled && (
-        <div
-          className="ms-scrub-tooltip"
-          style={{
-            left: `${Math.min(95, Math.max(5, tooltipFraction * 100))}%`,
-          }}
-        >
-          {tooltipText}
-        </div>
-      )}
-
-      <div className="ms-scrub-rail">
-        <div className="ms-scrub-buffered" style={{ width: `${bufferedPct}%` }} />
-        {loopSpan && (
+    <div className="ms-scrub-shell">
+      <div
+        ref={containerRef}
+        role="slider"
+        aria-label="Playback timeline"
+        aria-valuemin={0}
+        aria-valuemax={Math.round(duration)}
+        aria-valuenow={Math.round(effectivePosition)}
+        aria-valuetext={formatTimePrecise(effectivePosition)}
+        tabIndex={disabled ? -1 : 0}
+        className={`ms-scrub-container ${disabled || duration <= 0 ? 'ms-scrub-container-disabled' : ''} ${dragging ? 'ms-scrub-dragging' : ''}`}
+        onPointerDown={handlePointerDown}
+        onPointerMove={handlePointerMove}
+        onPointerUp={handlePointerUp}
+        onPointerCancel={handlePointerCancel}
+        onPointerLeave={() => {
+          if (!dragging) {
+            setHoverFraction(null);
+            setHoveredMark(null);
+          }
+        }}
+        onKeyDown={(e) => {
+          if (disabled || duration <= 0) return;
+          if (e.key === 'ArrowLeft') {
+            e.preventDefault();
+            e.stopPropagation();
+            onSeekCommit(Math.max(0, position - 5));
+          } else if (e.key === 'ArrowRight') {
+            e.preventDefault();
+            e.stopPropagation();
+            onSeekCommit(Math.min(duration, position + 5));
+          } else if (e.key === 'Home') {
+            e.preventDefault();
+            e.stopPropagation();
+            onSeekCommit(0);
+          } else if (e.key === 'End') {
+            e.preventDefault();
+            e.stopPropagation();
+            onSeekCommit(duration);
+          }
+        }}
+      >
+        {tooltipFraction !== null && tooltipText && duration > 0 && !disabled && (
           <div
-            className="ms-scrub-loop-span"
+            className="ms-scrub-tooltip"
             style={{
-              left: `${loopSpan.leftPct}%`,
-              width: `${loopSpan.widthPct}%`,
+              left: `${Math.min(95, Math.max(5, tooltipFraction * 100))}%`,
             }}
-          />
+          >
+            {tooltipText}
+          </div>
         )}
-        <div className="ms-scrub-played" style={{ width: `${playedPct}%` }} />
-        {duration > 0 &&
-          bookmarks.map((mark) => {
+
+        <div className="ms-scrub-rail">
+          <div className="ms-scrub-buffered" style={{ width: `${bufferedPct}%` }} />
+          {loopSpan && (
+            <div
+              className="ms-scrub-loop-span"
+              style={{
+                left: `${loopSpan.leftPct}%`,
+                width: `${loopSpan.widthPct}%`,
+              }}
+            />
+          )}
+          <div className="ms-scrub-played" style={{ width: `${playedPct}%` }} />
+          <div className="ms-scrub-thumb" style={{ left: `${playedPct}%` }} />
+        </div>
+      </div>
+
+      {/* Sibling overlay keeps interactive bookmark buttons outside role="slider" per ARIA rules */}
+      {duration > 0 && bookmarks.length > 0 && (
+        <div className="ms-scrub-marks-layer" aria-label="Timeline bookmarks">
+          {bookmarks.map((mark) => {
             const pct = Math.min(100, Math.max(0, (mark.timeSecs / duration) * 100));
             return (
               <button
@@ -206,8 +213,8 @@ export function ScrubTimeline({
               </button>
             );
           })}
-        <div className="ms-scrub-thumb" style={{ left: `${playedPct}%` }} />
-      </div>
+        </div>
+      )}
     </div>
   );
 }

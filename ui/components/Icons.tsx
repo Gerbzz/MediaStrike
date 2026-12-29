@@ -108,17 +108,6 @@ export const IconFrameStep = ({ size = 15 }: IconProps) =>
     </>,
   );
 
-/** -1 single-frame step backward icon */
-export const IconFrameStepBack = ({ size = 15 }: IconProps) =>
-  baseSvg(
-    size,
-    <>
-      <line x1="4" y1="5" x2="4" y2="19" />
-      <polygon points="15 6 7 12 15 18 15 6" />
-      <line x1="19" y1="5" x2="19" y2="19" />
-    </>,
-  );
-
 export const IconVolumeHigh = ({ size = 15 }: IconProps) =>
   baseSvg(
     size,
@@ -329,16 +318,3 @@ export const IconTrash = ({ size = 14 }: IconProps) =>
 
 export const IconCheck = ({ size = 13 }: IconProps) =>
   baseSvg(size, <path d="M20 6 9 17l-5-5" />);
-
-export const IconGrip = ({ size = 13 }: IconProps) =>
-  baseSvg(
-    size,
-    <>
-      <circle cx="9" cy="6" r="1" fill="currentColor" stroke="none" />
-      <circle cx="15" cy="6" r="1" fill="currentColor" stroke="none" />
-      <circle cx="9" cy="12" r="1" fill="currentColor" stroke="none" />
-      <circle cx="15" cy="12" r="1" fill="currentColor" stroke="none" />
-      <circle cx="9" cy="18" r="1" fill="currentColor" stroke="none" />
-      <circle cx="15" cy="18" r="1" fill="currentColor" stroke="none" />
-    </>,
-  );

@@ -281,7 +281,13 @@ export function ScreeningStage({
           window.clearTimeout(clickTimerRef.current);
           clickTimerRef.current = null;
         }
-        if ((e.target as HTMLElement).closest('button, .ms-subtitle-overlay')) return;
+        if (
+          (e.target as HTMLElement).closest(
+            'button, .ms-subtitle-overlay, .ms-audio-title, .ms-spectrum-meta',
+          )
+        ) {
+          return;
+        }
         if (activeTrack) onToggleFocus();
       }}
     >
@@ -315,7 +321,13 @@ export function ScreeningStage({
           ref={frameWrapRef}
           className="ms-video-frame-wrap"
           onClick={(e) => {
-            if ((e.target as HTMLElement).closest('button, .ms-subtitle-overlay')) return;
+            if (
+              (e.target as HTMLElement).closest(
+                'button, .ms-subtitle-overlay, .ms-audio-title, .ms-spectrum-meta',
+              )
+            ) {
+              return;
+            }
             if (e.detail >= 2) {
               if (clickTimerRef.current !== null) {
                 window.clearTimeout(clickTimerRef.current);
@@ -339,6 +351,7 @@ export function ScreeningStage({
             <video
               ref={mediaRef}
               src={activeTrack.mediaUrl}
+              crossOrigin="anonymous"
               className="ms-video-el"
               style={
                 activeTrack.audioOnly
@@ -367,15 +380,9 @@ export function ScreeningStage({
           {activeTrack.audioOnly && (
             <div className="ms-audio-stage">
               <MediaStrikeBrandMark className="ms-empty-logo" />
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 6, maxWidth: '100%' }}>
-                <span className="ms-badge" style={{ alignSelf: 'center' }}>
-                  <span className="ms-badge-dot" />
-                  Audio screening · {activeTrack.extension}
-                </span>
-                <strong className="ms-audio-title" title={activeTrack.name}>
-                  {activeTrack.name}
-                </strong>
-              </div>
+              <h2 className="ms-audio-title" title={activeTrack.name}>
+                {activeTrack.name}
+              </h2>
 
               <div className="ms-spectrum-frame">
                 <div
@@ -416,6 +423,7 @@ export function ScreeningStage({
                 </div>
                 <div className="ms-spectrum-meta">
                   <span>
+                    {activeTrack.extension} ·{' '}
                     {!analyserAvailable
                       ? 'Spectrum unavailable'
                       : muted

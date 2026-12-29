@@ -136,11 +136,22 @@ export function TransportDeck({
     }
   }, [openMenu]);
 
-  // Dismiss open popover on outside pointer click or Escape key
+  // Dismiss open popover on outside pointer click, outside focus, or Escape key
   useEffect(() => {
     if (!openMenu) return;
     const onPointerDown = (e: PointerEvent) => {
       if (deckRef.current && !deckRef.current.contains(e.target as Node)) {
+        setOpenMenu(null);
+      }
+    };
+    const onFocusIn = (e: FocusEvent) => {
+      const target = e.target as Node | null;
+      if (!target) return;
+      const inPopover = popoverRef.current?.contains(target) ?? false;
+      const onTrigger =
+        (openMenu === 'speed' && speedTriggerRef.current?.contains(target)) ||
+        (openMenu === 'subtitles' && subtitlesTriggerRef.current?.contains(target));
+      if (!inPopover && !onTrigger) {
         setOpenMenu(null);
       }
     };
@@ -152,29 +163,29 @@ export function TransportDeck({
       }
     };
     window.addEventListener('pointerdown', onPointerDown);
+    document.addEventListener('focusin', onFocusIn);
     window.addEventListener('keydown', onKeyDown, true);
     return () => {
       window.removeEventListener('pointerdown', onPointerDown);
+      document.removeEventListener('focusin', onFocusIn);
       window.removeEventListener('keydown', onKeyDown, true);
     };
   }, [openMenu, closeMenu]);
 
-  // Focus selected/first item when a menu is opened via keyboard
+  // Focus selected/first item when a popover is opened via keyboard
   useEffect(() => {
     if (!openMenu || !focusFirstOnOpenRef.current) return;
     focusFirstOnOpenRef.current = false;
     const menuEl = popoverRef.current;
     if (!menuEl) return;
     const selected = menuEl.querySelector<HTMLButtonElement>(
-      '[role="menuitemradio"][aria-checked="true"]:not(:disabled)',
+      '[aria-checked="true"]:not(:disabled)',
     );
-    const first = menuEl.querySelector<HTMLButtonElement>(
-      '[role="menuitem"]:not(:disabled), [role="menuitemradio"]:not(:disabled)',
-    );
+    const first = menuEl.querySelector<HTMLButtonElement>('button:not(:disabled)');
     (selected ?? first)?.focus();
   }, [openMenu]);
 
-  const handleMenuKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+  const handleSpeedMenuKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
     const menuEl = popoverRef.current;
     if (!menuEl) return;
 
@@ -189,6 +200,32 @@ export function TransportDeck({
         '[role="menuitem"]:not(:disabled), [role="menuitemradio"]:not(:disabled)',
       ),
     );
+    if (items.length === 0) return;
+
+    e.preventDefault();
+    e.stopPropagation();
+    const currentIdx = items.indexOf(document.activeElement as HTMLButtonElement);
+    let nextIdx = 0;
+    if (e.key === 'Home') {
+      nextIdx = 0;
+    } else if (e.key === 'End') {
+      nextIdx = items.length - 1;
+    } else if (e.key === 'ArrowDown') {
+      nextIdx = currentIdx < 0 ? 0 : (currentIdx + 1) % items.length;
+    } else if (e.key === 'ArrowUp') {
+      nextIdx = currentIdx < 0 ? items.length - 1 : (currentIdx - 1 + items.length) % items.length;
+    }
+    items[nextIdx]?.focus();
+  };
+
+  const handleCaptionsDialogKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    const dialogEl = popoverRef.current;
+    if (!dialogEl) return;
+
+    // Allow Tab / Shift+Tab naturally across track choices, sync steppers, and load button!
+    if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(e.key)) return;
+
+    const items = Array.from(dialogEl.querySelectorAll<HTMLButtonElement>('button:not(:disabled)'));
     if (items.length === 0) return;
 
     e.preventDefault();
@@ -462,7 +499,7 @@ export function TransportDeck({
                 className="ms-popover"
                 role="menu"
                 aria-label="Playback speed presets"
-                onKeyDown={handleMenuKeyDown}
+                onKeyDown={handleSpeedMenuKeyDown}
               >
                 <div className="ms-popover-label">Playback speed</div>
                 {STUDIO_SPEEDS.map((preset) => {
@@ -488,7 +525,7 @@ export function TransportDeck({
             )}
           </div>
 
-          {/* Captions Menu (Fixed-width label to eliminate layout shift) */}
+          {/* Captions Popover Dialog (Fixed-width label + full Tab & Arrow keyboard navigation) */}
           <div className="ms-popover-anchor">
             <button
               ref={subtitlesTriggerRef}
@@ -500,7 +537,7 @@ export function TransportDeck({
               }}
               onKeyDown={(e) => handleTriggerKeyDown('subtitles', e)}
               title={activeSub ? `Captions: ${activeSub.label} (C)` : 'Captions (C)'}
-              aria-haspopup="menu"
+              aria-haspopup="dialog"
               aria-expanded={openMenu === 'subtitles'}
             >
               <IconSubtitles size={15} />
@@ -512,44 +549,48 @@ export function TransportDeck({
               <div
                 ref={popoverRef}
                 className="ms-popover"
-                role="menu"
-                aria-label="Caption tracks"
-                onKeyDown={handleMenuKeyDown}
+                role="dialog"
+                aria-label="Caption tracks and sync"
+                onKeyDown={handleCaptionsDialogKeyDown}
               >
-                <div className="ms-popover-label">Caption tracks</div>
-                <button
-                  type="button"
-                  role="menuitemradio"
-                  aria-checked={!subtitlesEnabled || activeSubtitleId === null}
-                  className={`ms-popover-item ${!subtitlesEnabled || activeSubtitleId === null ? 'ms-popover-item-selected' : ''}`}
-                  onClick={() => {
-                    onSelectSubtitle(null);
-                    closeMenu(true);
-                  }}
-                >
-                  <span className="ms-popover-item-label">Off</span>
-                  {(!subtitlesEnabled || activeSubtitleId === null) && <IconCheck size={13} />}
-                </button>
+                <div className="ms-popover-label" id="ms-captions-group-label">
+                  Caption tracks
+                </div>
+                <div role="radiogroup" aria-labelledby="ms-captions-group-label">
+                  <button
+                    type="button"
+                    role="radio"
+                    aria-checked={!subtitlesEnabled || activeSubtitleId === null}
+                    className={`ms-popover-item ${!subtitlesEnabled || activeSubtitleId === null ? 'ms-popover-item-selected' : ''}`}
+                    onClick={() => {
+                      onSelectSubtitle(null);
+                      closeMenu(true);
+                    }}
+                  >
+                    <span className="ms-popover-item-label">Off</span>
+                    {(!subtitlesEnabled || activeSubtitleId === null) && <IconCheck size={13} />}
+                  </button>
 
-                {subtitleTracks.map((track) => {
-                  const selected = subtitlesEnabled && activeSubtitleId === track.id;
-                  return (
-                    <button
-                      key={track.id}
-                      type="button"
-                      role="menuitemradio"
-                      aria-checked={selected}
-                      className={`ms-popover-item ${selected ? 'ms-popover-item-selected' : ''}`}
-                      onClick={() => {
-                        onSelectSubtitle(track.id);
-                        closeMenu(true);
-                      }}
-                    >
-                      <span className="ms-popover-item-label">{track.label}</span>
-                      {selected && <IconCheck size={13} />}
-                    </button>
-                  );
-                })}
+                  {subtitleTracks.map((track) => {
+                    const selected = subtitlesEnabled && activeSubtitleId === track.id;
+                    return (
+                      <button
+                        key={track.id}
+                        type="button"
+                        role="radio"
+                        aria-checked={selected}
+                        className={`ms-popover-item ${selected ? 'ms-popover-item-selected' : ''}`}
+                        onClick={() => {
+                          onSelectSubtitle(track.id);
+                          closeMenu(true);
+                        }}
+                      >
+                        <span className="ms-popover-item-label">{track.label}</span>
+                        {selected && <IconCheck size={13} />}
+                      </button>
+                    );
+                  })}
+                </div>
 
                 {embeddedTracks
                   .filter(
@@ -560,7 +601,6 @@ export function TransportDeck({
                     <button
                       key={emb.streamIndex}
                       type="button"
-                      role="menuitem"
                       disabled={extractingSubtitle}
                       className="ms-popover-item"
                       onClick={() => {
@@ -583,6 +623,7 @@ export function TransportDeck({
                       className="ms-btn ms-btn-compact"
                       style={{ height: 24, minHeight: 24, padding: '0 6px', fontSize: 11 }}
                       disabled={!activeSub}
+                      aria-label="Shift captions 0.1 seconds earlier"
                       onClick={() => onAdjustSubtitleOffset(-0.1)}
                     >
                       −0.1s
@@ -592,6 +633,7 @@ export function TransportDeck({
                       className="ms-btn ms-btn-compact"
                       style={{ height: 24, minHeight: 24, padding: '0 6px', fontSize: 11 }}
                       disabled={!activeSub || Math.abs(subtitleOffset) < 0.01}
+                      aria-label="Reset caption sync offset"
                       onClick={() => onAdjustSubtitleOffset(0, true)}
                     >
                       Reset
@@ -601,6 +643,7 @@ export function TransportDeck({
                       className="ms-btn ms-btn-compact"
                       style={{ height: 24, minHeight: 24, padding: '0 6px', fontSize: 11 }}
                       disabled={!activeSub}
+                      aria-label="Shift captions 0.1 seconds later"
                       onClick={() => onAdjustSubtitleOffset(0.1)}
                     >
                       +0.1s
@@ -611,7 +654,6 @@ export function TransportDeck({
 
                 <button
                   type="button"
-                  role="menuitem"
                   className="ms-popover-item"
                   disabled={!hasMedia}
                   onClick={() => {
