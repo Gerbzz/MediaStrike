@@ -1,0 +1,36 @@
+//! Auto-generated VLC pure-Rust module index.
+
+pub mod vlcinputitem_h;
+pub mod vlcinputitem_m;
+pub mod vlcinputnode_h;
+pub mod vlcinputnode_m;
+pub mod vlcinputnodepathcontrol_h;
+pub mod vlcinputnodepathcontrol_m;
+pub mod vlcinputnodepathcontrolitem_h;
+pub mod vlcinputnodepathcontrolitem_m;
+pub mod vlclibraryabstractgroupingdatasource_h;
+pub mod vlclibraryabstractgroupingdatasource_m;
+pub mod vlclibraryabstractmedialibrarysegmentviewcontroller_h;
+pub mod vlclibraryabstractmedialibrarysegmentviewcontroller_m;
+pub mod vlclibraryabstractsegmentviewcontroller_h;
+pub mod vlclibraryabstractsegmentviewcontroller_m;
+pub mod vlclibraryaddtoplaylistmenucontroller_h;
+pub mod vlclibraryaddtoplaylistmenucontroller_m;
+pub mod vlclibraryalbumdetailtrackstableviewdelegate_h;
+pub mod vlclibraryalbumdetailtrackstableviewdelegate_m;
+pub mod vlclibraryartisttracksdatasource_h;
+pub mod vlclibraryartisttracksdatasource_m;
+pub mod vlclibraryartisttrackstabledelegate_h;
+pub mod vlclibraryartisttrackstabledelegate_m;
+pub mod vlclibrarycarouselcollectionviewitem_h;
+pub mod vlclibrarycarouselcollectionviewitem_m;
+pub mod vlclibrarycarouselview_h;
+pub mod vlclibrarycarouselview_m;
+pub mod vlclibrarycollectionview_h;
+pub mod vlclibrarycollectionview_m;
+pub mod vlclibrarycollectionviewdatasource_h;
+pub mod vlclibrarycollectionviewdelegate_h;
+pub mod vlclibrarycollectionviewdelegate_m;
+pub mod vlclibrarycollectionviewflowlayout_h;
+pub mod vlclibrarycollectionviewflowlayout_m;
+pub mod vlclibrarycollectionviewitem_h;
