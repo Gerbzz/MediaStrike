@@ -13,3 +13,5 @@ pub mod qt_hpp;
 pub mod style;
 pub mod tests;
 pub mod util;
+pub mod vlc_qt_check_cpp;
+pub mod widgets;

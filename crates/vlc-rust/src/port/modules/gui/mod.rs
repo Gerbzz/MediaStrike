@@ -5,3 +5,4 @@ pub mod macosx;
 pub mod minimal_macosx;
 pub mod ncurses_c;
 pub mod qt;
+pub mod skins2;
