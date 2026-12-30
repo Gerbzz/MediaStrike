@@ -5,3 +5,4 @@ pub mod glspectrum_c;
 pub mod goom_c;
 pub mod projectm_cpp;
 pub mod visual;
+pub mod vsxu_cpp;
