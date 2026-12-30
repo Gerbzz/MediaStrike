@@ -3,6 +3,9 @@
 pub mod addons;
 pub mod controlsbar;
 pub mod convertandsave;
+pub mod extensions;
+pub mod logging;
+pub mod video;
 pub mod vlcaboutwindowcontroller_h;
 pub mod vlcaboutwindowcontroller_m;
 pub mod vlcconnecttoserverdialog_h;
