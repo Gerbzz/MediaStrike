@@ -1,0 +1,32 @@
+//! Auto-generated VLC pure-Rust module index.
+
+pub mod es_c;
+pub mod h26x_c;
+pub mod mpeg4_iod_c;
+pub mod mpeg4_iod_h;
+pub mod mpgv_c;
+pub mod pes_h;
+pub mod ps_c;
+pub mod ps_h;
+pub mod sections_c;
+pub mod sections_h;
+pub mod timestamps_h;
+pub mod ts_arib_c;
+pub mod ts_arib_h;
+pub mod ts_c;
+pub mod ts_decoders_c;
+pub mod ts_decoders_h;
+pub mod ts_descriptions_h;
+pub mod ts_h;
+pub mod ts_hotfixes_c;
+pub mod ts_hotfixes_h;
+pub mod ts_metadata_c;
+pub mod ts_metadata_h;
+pub mod ts_packet_h;
+pub mod ts_pes_c;
+pub mod ts_pes_h;
+pub mod ts_pid_c;
+pub mod ts_pid_fwd_h;
+pub mod ts_pid_h;
+pub mod ts_psi_c;
+pub mod ts_psi_h;
