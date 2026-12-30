@@ -87,3 +87,7 @@ pub mod vt_utils_c;
 pub mod vt_utils_h;
 pub mod vt_utils_native_m;
 pub mod webvtt;
+pub mod x264_c;
+pub mod x265_c;
+pub mod xwd_c;
+pub mod zvbi_c;
