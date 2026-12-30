@@ -82,9 +82,14 @@ pub fn vlc_tick_now() -> VlcTick {
     VLC_TICK_0.saturating_add(ticks)
 }
 
+struct WaitBucketState {
+    waiters: u32,
+    generation: u64,
+}
+
 /// Single hash bucket containing a waiter-count mutex and condition variable (`struct wait_bucket`).
 pub struct WaitBucket {
-    lock: Mutex<u32>,
+    lock: Mutex<WaitBucketState>,
     wait: Condvar,
 }
 
@@ -98,22 +103,27 @@ impl WaitBucket {
     /// Creates an initialized empty wait bucket (`WAIT_BUCKET_INIT`).
     pub const fn new() -> Self {
         Self {
-            lock: Mutex::new(0),
+            lock: Mutex::new(WaitBucketState {
+                waiters: 0,
+                generation: 0,
+            }),
             wait: Condvar::new(),
         }
     }
 
     /// Returns the number of active waiters currently registered in this bucket.
     pub fn waiters(&self) -> u32 {
-        *self.lock.lock().unwrap_or_else(|e| e.into_inner())
+        self.lock.lock().unwrap_or_else(|e| e.into_inner()).waiters
     }
 
     fn enter(&self) -> WaitBucketGuard<'_> {
         let mut guard = self.lock.lock().unwrap_or_else(|e| e.into_inner());
-        *guard = guard.saturating_add(1);
+        guard.waiters = guard.waiters.saturating_add(1);
+        let generation = guard.generation;
         WaitBucketGuard {
             condvar: &self.wait,
             guard: Some(guard),
+            generation,
         }
     }
 }
@@ -121,27 +131,50 @@ impl WaitBucket {
 /// RAII guard mirroring `wait_bucket_enter` / `wait_bucket_leave`.
 struct WaitBucketGuard<'a> {
     condvar: &'a Condvar,
-    guard: Option<MutexGuard<'a, u32>>,
+    guard: Option<MutexGuard<'a, WaitBucketState>>,
+    generation: u64,
 }
 
 impl WaitBucketGuard<'_> {
-    fn wait(&mut self) {
-        if let Some(guard) = self.guard.take() {
+    fn wait(&mut self, futex: &AtomicU32, value: u32) {
+        while let Some(guard) = self.guard.take() {
             let next = self.condvar.wait(guard).unwrap_or_else(|e| e.into_inner());
+            let woke =
+                next.generation != self.generation || futex.load(Ordering::Relaxed) != value;
             self.guard = Some(next);
+            if woke {
+                break;
+            }
         }
     }
 
-    fn wait_timeout(&mut self, timeout: Duration) -> bool {
-        if let Some(guard) = self.guard.take() {
+    fn wait_timeout(&mut self, futex: &AtomicU32, value: u32, timeout: Duration) -> bool {
+        let deadline = Instant::now() + timeout;
+        loop {
+            let Some(guard) = self.guard.take() else {
+                return false;
+            };
+            let Some(remaining) = deadline.checked_duration_since(Instant::now()) else {
+                self.guard = Some(guard);
+                return true;
+            };
+            if remaining.is_zero() {
+                self.guard = Some(guard);
+                return true;
+            }
             let (next, result) = self
                 .condvar
-                .wait_timeout(guard, timeout)
+                .wait_timeout(guard, remaining)
                 .unwrap_or_else(|e| e.into_inner());
+            let notified =
+                next.generation != self.generation || futex.load(Ordering::Relaxed) != value;
             self.guard = Some(next);
-            result.timed_out()
-        } else {
-            false
+            if notified {
+                return false;
+            }
+            if result.timed_out() || Instant::now() >= deadline {
+                return true;
+            }
         }
     }
 }
@@ -149,7 +182,7 @@ impl WaitBucketGuard<'_> {
 impl Drop for WaitBucketGuard<'_> {
     fn drop(&mut self) {
         if let Some(mut guard) = self.guard.take() {
-            *guard = guard.saturating_sub(1);
+            guard.waiters = guard.waiters.saturating_sub(1);
         }
     }
 }
@@ -191,7 +224,7 @@ impl WaitTable {
         let mut guard = bucket.enter();
 
         if value == futex.load(Ordering::Relaxed) {
-            guard.wait();
+            guard.wait(futex, value);
         }
     }
 
@@ -208,7 +241,7 @@ impl WaitTable {
         let mut guard = bucket.enter();
 
         if value == futex.load(Ordering::Relaxed) {
-            if timeout.is_zero() || guard.wait_timeout(timeout) {
+            if timeout.is_zero() || guard.wait_timeout(futex, value, timeout) {
                 return Err(VlcError::Timeout);
             }
         }
@@ -232,7 +265,7 @@ impl WaitTable {
                 return Err(VlcError::Timeout);
             }
             let timeout = Duration::from_micros(remaining as u64);
-            if guard.wait_timeout(timeout) {
+            if guard.wait_timeout(futex, value, timeout) {
                 return Err(VlcError::Timeout);
             }
         }
@@ -257,8 +290,9 @@ impl WaitTable {
     /// Wakes all waiters in the bucket assigned to `futex` (`vlc_atomic_notify_all`).
     pub fn notify_all(&self, futex: &AtomicU32) {
         let bucket = self.bucket(futex);
-        let waiters = bucket.lock.lock().unwrap_or_else(|e| e.into_inner());
-        if *waiters > 0 {
+        let mut state = bucket.lock.lock().unwrap_or_else(|e| e.into_inner());
+        if state.waiters > 0 {
+            state.generation = state.generation.wrapping_add(1);
             bucket.wait.notify_all();
         }
     }

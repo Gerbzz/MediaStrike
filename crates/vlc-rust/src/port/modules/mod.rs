@@ -2,8 +2,11 @@
 
 pub mod access;
 pub mod audio_filter;
+pub mod audio_output;
 pub mod codec;
 pub mod demux;
+pub mod meta_engine;
 pub mod packetizer;
 pub mod stream_filter;
 pub mod video_filter;
+pub mod video_output;
