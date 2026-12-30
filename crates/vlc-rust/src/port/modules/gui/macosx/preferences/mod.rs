@@ -1,0 +1,29 @@
+//! Auto-generated VLC pure-Rust module index.
+
+pub mod prefs_h;
+pub mod prefs_m;
+pub mod prefs_widgets_h;
+pub mod prefs_widgets_m;
+pub mod vlcaudiopreferencescontroller_h;
+pub mod vlcaudiopreferencescontroller_m;
+pub mod vlchotkeychangewindow_h;
+pub mod vlchotkeychangewindow_m;
+pub mod vlchotkeypreferencescontroller_h;
+pub mod vlchotkeypreferencescontroller_m;
+pub mod vlcinputpreferencescontroller_h;
+pub mod vlcinputpreferencescontroller_m;
+pub mod vlcinterfacepreferencescontroller_h;
+pub mod vlcinterfacepreferencescontroller_m;
+pub mod vlcmedialibraryfoldermanagementcontroller_h;
+pub mod vlcmedialibraryfoldermanagementcontroller_m;
+pub mod vlcpreferencescontrolhelper_h;
+pub mod vlcpreferencescontrolhelper_m;
+pub mod vlcsimplepreferencespane_h;
+pub mod vlcsimpleprefscontroller_h;
+pub mod vlcsimpleprefscontroller_m;
+pub mod vlcsimpleprefswindow_h;
+pub mod vlcsimpleprefswindow_m;
+pub mod vlcsubtitlespreferencescontroller_h;
+pub mod vlcsubtitlespreferencescontroller_m;
+pub mod vlcvideopreferencescontroller_h;
+pub mod vlcvideopreferencescontroller_m;

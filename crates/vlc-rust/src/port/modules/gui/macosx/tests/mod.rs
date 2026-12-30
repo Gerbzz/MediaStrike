@@ -1,0 +1,30 @@
+//! Auto-generated VLC pure-Rust module index.
+
+pub mod nsstringhelperstest_m;
+pub mod vlcappkitmockingtestcase_h;
+pub mod vlcappkitmockingtestcase_m;
+pub mod vlccarouselviewtest_m;
+pub mod vlchexnumberformattertest_m;
+pub mod vlcinputitemtest_m;
+pub mod vlcinputitemtestsupport_h;
+pub mod vlcinputitemtestsupport_m;
+pub mod vlcinputnodetest_m;
+pub mod vlclibraryartisttracksdatasourcetest_m;
+pub mod vlclibraryartworkviewtest_m;
+pub mod vlclibrarycontainercollectionviewdelegatetest_m;
+pub mod vlclibrarydatatypesintegrationtest_m;
+pub mod vlclibrarydatatypesintegrationtestsupport_h;
+pub mod vlclibrarydatatypesintegrationtestsupport_m;
+pub mod vlclibrarydatatypestest_m;
+pub mod vlclibrarydatatypestestsupport_h;
+pub mod vlclibrarydatatypestestsupport_m;
+pub mod vlclibraryfixturesql_m;
+pub mod vlclibraryhistorydatasourcetest_m;
+pub mod vlclibraryhistoryitemviewtest_m;
+pub mod vlclibraryhistorysectiontest_m;
+pub mod vlclibraryhomebrowsecardtest_m;
+pub mod vlclibraryhomebrowsecarouseltest_m;
+pub mod vlclibraryhomemediadatasourcetest_m;
+pub mod vlclibraryhometestsupport_m;
+pub mod vlclibraryhomevideocarousellayouttest_m;
+pub mod vlclibraryhomevideocarouseltest_m;
