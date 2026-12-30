@@ -26,6 +26,15 @@ jobs:
       - name: Select stable Rust
         shell: pwsh
         run: rustup default stable
+      - name: Cache Cargo artifacts
+        uses: Swatinem/rust-cache@v2
+      - name: Ensure FFmpeg is installed for E2E synthetic fixtures
+        shell: pwsh
+        run: |
+          if (-not (Get-Command ffmpeg -ErrorAction SilentlyContinue)) {
+            choco install ffmpeg --no-progress -y
+          }
+          ffmpeg -version | Select-Object -First 1
       - name: Install frontend dependencies, run unit tests, build, and run E2E smoke suite
         shell: pwsh
         run: |
