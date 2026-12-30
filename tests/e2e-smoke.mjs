@@ -896,18 +896,36 @@ async function runTests() {
     // FLOW 7: Keyboard accessibility & modal isolation smoke
     // -------------------------------------------------------------------------
     await step('7. Keyboard a11y: single ±5s slider seek (no double-seek), ARIA menus, & native <dialog> isolation', async () => {
-      // Seek to 1.0s, focus ScrubTimeline slider, press ArrowRight -> must seek to 6.0s (NOT 11.0s!)
-      await page.evaluate(() => {
-        const v = document.querySelector('video');
-        if (v) {
-          v.pause();
-          v.currentTime = 1.0;
-          v.dispatchEvent(new Event('timeupdate'));
-        }
-      });
+      // Seek to 1.0s, wait for React slider state to commit, focus slider, press ArrowRight -> 6.0s (NOT 11.0s!)
+      await page.evaluate(
+        () =>
+          new Promise((resolve) => {
+            const v = document.querySelector('video');
+            if (!v) return resolve();
+            v.pause();
+            if (Math.abs(v.currentTime - 1.0) < 0.05) {
+              v.dispatchEvent(new Event('timeupdate'));
+              return resolve();
+            }
+            const done = () => {
+              v.dispatchEvent(new Event('timeupdate'));
+              resolve();
+            };
+            v.addEventListener('seeked', done, { once: true });
+            v.currentTime = 1.0;
+          }),
+      );
+      await page.waitForFunction(
+        () =>
+          Math.abs(
+            Number(document.querySelector('[role="slider"][aria-label="Playback timeline"]')?.getAttribute('aria-valuenow') ?? -1) -
+              1.0,
+          ) < 0.25,
+      );
       const slider = page.locator('[role="slider"][aria-label="Playback timeline"]');
       await slider.focus();
       await page.keyboard.press('ArrowRight');
+      await page.waitForFunction(() => Math.abs((document.querySelector('video')?.currentTime ?? 0) - 6.0) < 0.25);
       const afterSliderRight = await page.evaluate(() => document.querySelector('video')?.currentTime ?? 0);
       assert.ok(
         Math.abs(afterSliderRight - 6.0) < 0.25,
