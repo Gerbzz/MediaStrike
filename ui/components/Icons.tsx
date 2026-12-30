@@ -318,3 +318,44 @@ export const IconTrash = ({ size = 14 }: IconProps) =>
 
 export const IconCheck = ({ size = 13 }: IconProps) =>
   baseSvg(size, <path d="M20 6 9 17l-5-5" />);
+
+export const IconStage = ({ size = 20 }: IconProps) =>
+  baseSvg(size, <><rect x="2" y="4" width="20" height="16" rx="3"/><path d="m10 9 5 3-5 3z" fill="currentColor"/></>);
+export const IconGrid = ({ size = 20 }: IconProps) =>
+  baseSvg(size, <path d="M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z"/>);
+export const IconNetwork = ({ size = 20 }: IconProps) =>
+  baseSvg(size, <><circle cx="12" cy="12" r="9.5"/><ellipse cx="12" cy="12" rx="4" ry="9.5"/><path d="M3 12h18"/></>);
+export const IconEffects = ({ size = 20 }: IconProps) =>
+  baseSvg(size, <><path d="M4 3v3m0 5v10M12 3v10m0 5v3m8-18v4m0 5v9"/><circle cx="4" cy="8.5" r="2.5"/><circle cx="12" cy="15.5" r="2.5"/><circle cx="20" cy="9.5" r="2.5"/></>);
+export const IconSettings = ({ size = 20 }: IconProps) =>
+  baseSvg(size, <><circle cx="12" cy="12" r="3.3"/><path d="M9.8 2h4.4l.6 2.6 2 .9 2.4-1.1 3 5-2.2 1.7v2l2.2 1.7-3 5-2.4-1.1-2 .9-.6 2.4H9.8l-.6-2.4-2-.9-2.4 1.1-3-5L4 13.1v-2L1.8 9.4l3-5 2.4 1.1 2-.9Z"/></>);
+export const IconSun = ({ size = 19 }: IconProps) =>
+  baseSvg(size, <><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></>);
+export const IconMoon = ({ size = 19 }: IconProps) =>
+  baseSvg(size, <path d="M20.5 14A9 9 0 0 1 10 3.5 9 9 0 1 0 20.5 14Z"/>);
+export const IconSnapshot = ({ size = 19 }: IconProps) =>
+  baseSvg(size, <><path d="M3 7h4l2-3h6l2 3h4a1 1 0 0 1 1 1v11a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V8a1 1 0 0 1 1-1Z"/><circle cx="12" cy="13" r="4"/></>);
+export const IconShuffle = ({ size = 18 }: IconProps) =>
+  baseSvg(size, <path d="M3 6h2c6 0 7 12 13 12h3m-3-3 3 3-3 3M3 18h2c2 0 3-1 5-3.5m4-5C15 7 16 6 18 6h3m-3-3 3 3-3 3"/>);
+export const IconStop = ({ size = 18 }: IconProps) =>
+  baseSvg(size, <rect x="5" y="5" width="14" height="14" rx="1.8" fill="currentColor"/>);
+export const IconAudio = ({ size = 20 }: IconProps) =>
+  baseSvg(size, <path d="M2 11v2m4-6v10m4-14v18m4-15v12m4-10v8m4-6v4"/>);
+export const IconMenu = ({ size = 19 }: IconProps) =>
+  baseSvg(size, <path d="M3 6h18M3 12h18M3 18h18"/>);
+export const IconPlus = ({ size = 17 }: IconProps) =>
+  baseSvg(size, <path d="M12 4v16M4 12h16"/>);
+export const IconSort = ({ size = 17 }: IconProps) =>
+  baseSvg(size, <path d="M6 20V4L2 8m4-4 4 4m8-4v16l-4-4m4 4 4-4"/>);
+
+export function ToolButton({ label, tip, active, children, ...props }: React.ButtonHTMLAttributes<HTMLButtonElement> & {
+  label: string;
+  tip?: string;
+  active?: boolean;
+}) {
+  return (
+    <button type="button" className="ms-tool" aria-pressed={active} aria-label={label} title={tip ?? label} {...props}>
+      {children}
+    </button>
+  );
+}

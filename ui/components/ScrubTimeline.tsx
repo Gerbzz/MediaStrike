@@ -1,11 +1,51 @@
-import React, { useCallback, useRef, useState } from 'react';
+import { drawPreview } from '../core/media';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   formatTimePrecise,
   type AbLoopRange,
   type TimeBookmark,
 } from '../core/playerCore';
 
+function FramePreview({ url, time }: { url: string; time: number }) {
+  const canvas = useRef<HTMLCanvasElement>(null);
+  const decoder = useRef<HTMLVideoElement | null>(null);
+  const [ready, setReady] = useState(false);
+  useEffect(() => {
+    const video = document.createElement('video');
+    video.preload = 'metadata';
+    video.muted = true;
+    video.crossOrigin = 'anonymous';
+    // A seek may complete before the compositor has the decoded frame.
+    let paint = 0;
+    video.onseeked = () => {
+      cancelAnimationFrame(paint);
+      paint = requestAnimationFrame(() => {
+        paint = requestAnimationFrame(() => {
+          if (canvas.current && !video.seeking) setReady(drawPreview(video, canvas.current));
+        });
+      });
+    };
+    video.src = url;
+    decoder.current = video;
+    return () => {
+      cancelAnimationFrame(paint);
+      video.onseeked = null;
+      video.removeAttribute('src');
+      video.load();
+      decoder.current = null;
+    };
+  }, [url]);
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      if (decoder.current) decoder.current.currentTime = time;
+    }, 55);
+    return () => clearTimeout(timer);
+  }, [time]);
+  return <canvas ref={canvas} hidden={!ready} width="320" height="180" />;
+}
+
 interface ScrubTimelineProps {
+  previewUrl?: string;
   position: number;
   duration: number;
   bufferedEnd: number;
@@ -17,6 +57,7 @@ interface ScrubTimelineProps {
 }
 
 export function ScrubTimeline({
+  previewUrl,
   position,
   duration,
   bufferedEnd,
@@ -163,9 +204,10 @@ export function ScrubTimeline({
           <div
             className="ms-scrub-tooltip"
             style={{
-              left: `${Math.min(95, Math.max(5, tooltipFraction * 100))}%`,
+              left: `clamp(90px, ${tooltipFraction * 100}%, 100% - 90px)`,
             }}
           >
+            {previewUrl && <FramePreview key={previewUrl} url={previewUrl} time={tooltipFraction * duration} />}
             {tooltipText}
           </div>
         )}

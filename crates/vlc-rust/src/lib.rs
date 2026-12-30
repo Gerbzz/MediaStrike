@@ -2,6 +2,7 @@
 //! Pure-Rust file-by-file port of `videolan/vlc` for MediaStrike.
 
 pub mod prelude;
+#[cfg(feature = "full-port")]
 pub mod port;
 
 #[cfg(test)]

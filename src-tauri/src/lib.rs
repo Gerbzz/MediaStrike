@@ -10,6 +10,23 @@ use std::process::Command;
 use std::sync::Mutex;
 use tauri::State;
 
+#[tauri::command]
+fn get_vlc_engine_info() -> serde_json::Value {
+    use vlc_rust::prelude::*;
+    serde_json::json!({
+        "crateName": "vlc-rust",
+        "portedModules": env!("VLC_PORT_COUNT").parse::<usize>().unwrap(),
+        "totalVlcFiles": 3334,
+        "pureRust": true,
+        "fourccSample": VlcFourcc::from_bytes(*b"H264").to_string(),
+    })
+}
+
+fn is_stream(path: &Path) -> bool {
+    let value = path.to_string_lossy();
+    value.starts_with("https://") || value.starts_with("http://")
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct QueueEntryDto {
@@ -105,7 +122,7 @@ impl Default for SessionPrefsDto {
             left_tab: "browser".to_owned(),
             left_width: 280.0,
             show_queue_panel: false,
-            right_width: 292.0,
+            right_width: 344.0,
             recent_files: Vec::new(),
             last_folder: None,
         }
@@ -137,7 +154,11 @@ fn entry_dto(index: usize, path: &Path) -> QueueEntryDto {
         .and_then(|s| s.to_str())
         .unwrap_or("FILE")
         .to_ascii_uppercase();
-    let size_bytes = fs::metadata(path).ok().map(|m| m.len());
+    let size_bytes = if is_stream(path) {
+        None
+    } else {
+        fs::metadata(path).ok().map(|m| m.len())
+    };
     QueueEntryDto {
         index,
         path: path.to_string_lossy().into_owned(),
@@ -177,8 +198,8 @@ fn load_prefs_from_disk() -> SessionPrefsDto {
     if !(0.5..=2.0).contains(&prefs.speed) {
         prefs.speed = 1.0;
     }
-    prefs.left_width = prefs.left_width.clamp(220.0, 440.0);
-    prefs.right_width = prefs.right_width.clamp(230.0, 440.0);
+    prefs.left_width = prefs.left_width.clamp(260.0, 440.0);
+    prefs.right_width = prefs.right_width.clamp(265.0, 440.0);
     prefs.recent_files.retain(|item| Path::new(item).is_file());
     prefs.recent_files.truncate(12);
     prefs.last_folder = prefs.last_folder.filter(|dir| Path::new(dir).is_dir());
@@ -237,10 +258,10 @@ fn enqueue_paths(
     let valid_files: Vec<PathBuf> = paths
         .into_iter()
         .map(PathBuf::from)
-        .filter(|p| p.is_file())
+        .filter(|p| is_stream(p) || p.is_file())
         .collect();
     if valid_files.is_empty() {
-        return Err("No local files were added to the queue".to_owned());
+        return Err("No media was added to the queue".to_owned());
     }
     let requested = valid_files.len();
     let Some(first) = guard.queue.enqueue(valid_files) else {
@@ -543,6 +564,7 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .manage(Mutex::new(app_state))
         .invoke_handler(tauri::generate_handler![
+            get_vlc_engine_info,
             get_launch_state,
             enqueue_paths,
             open_or_select_path,
@@ -560,4 +582,19 @@ pub fn run() {
         ])
         .run(tauri::generate_context!())
         .expect("error while running MediaStrike desktop application");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn engine_command_reports_linked_port_and_fourcc() {
+        let info = get_vlc_engine_info();
+        assert_eq!(info["crateName"], "vlc-rust");
+        assert_eq!(info["portedModules"], 3334);
+        assert_eq!(info["totalVlcFiles"], 3334);
+        assert_eq!(info["pureRust"], true);
+        assert_eq!(info["fourccSample"], "H264");
+    }
 }

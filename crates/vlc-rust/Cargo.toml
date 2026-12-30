@@ -5,4 +5,9 @@ edition = "2024"
 license = "LGPL-2.1-or-later"
 description = "File-by-file pure-Rust port of videolan/vlc core engine and modules for MediaStrike"
 
+[features]
+default = ["full-port"]
+# Consumers of the core types alone can avoid compiling platform-specific VLC modules.
+full-port = []
+
 [dependencies]

@@ -2,9 +2,19 @@
 
 The product goal is VLC-class desktop media capability in a Rust application with a player layout informed by [Juxtopposed's VLC redesign video](https://www.youtube.com/watch?v=ERFeOgqk324) and its linked [Figma community file](https://www.figma.com/community/file/1691465999134370980). The video shows a near-black playback canvas, restrained orange accents, a compact transport rail, a left library rail, and an optional playlist panel (notably around 9:30 and 13:30). MediaStrike implements its own layout and keeps the approved PWDS lyrebird artwork. The Figma canvas and reuse terms have not been verified; no design assets are copied.
 
-The feature groups below come from VideoLAN's [desktop basic usage](https://docs.videolan.me/vlc-user/desktop/3.0/en/basic/index.html) and [advanced usage](https://docs.videolan.me/vlc-user/desktop/3.0/en/advanced/index.html). This is a working coverage map, not a claim that every VLC module has been enumerated. "Built" means source exists; the verification column states what was actually exercised.
+## Current Tauri player
 
-| Area | Current MediaStrike implementation | Verification and remaining work |
+The [studio](JUXTOPPOSED_LAYOUT_REFERENCE.md) plays local files and HTTP(S) sources in the WebView. HLS playlists use native playback where available and hls.js elsewhere. Supported codecs depend on the runtime. Cross-origin media may require server permission for Web Audio, frame previews and PNG snapshots.
+
+The desktop bridge links the `vlc-rust` prelude. About and Inspector show a FourCC sample and the build-time count of ported Rust source files. That count measures source coverage. It does not indicate how many codecs or modules the player can run.
+
+The [browser tests](../tests/e2e-smoke.mjs) cover the library, resume positions, playlist, playback controls, focus view, EQ, video effects, snapshots, streaming and subtitle styling and timing. Embedded text tracks on desktop require ffprobe and ffmpeg. Conversion, disc playback and output streaming remain open.
+
+## Historical GStreamer preview
+
+The following comparison records the earlier player against VideoLAN's [desktop basic usage](https://docs.videolan.me/vlc-user/desktop/3.0/en/basic/index.html) and [advanced usage](https://docs.videolan.me/vlc-user/desktop/3.0/en/advanced/index.html).
+
+| Area | Earlier MediaStrike implementation | Verification and remaining work at that time |
 | --- | --- | --- |
 | Local playback | Open local video/audio by picker, drop, or launch path; play/pause, seek, volume, and 0.5×/1×/1.5×/2× speed presets; session queue with next/previous and repeat | Synthetic AVI decoded on hosted Windows and appeared in a native renderer capture. The capture shows two files in the queue, and queue behavior has unit tests. Hosted synthetic-media checks cover speed through seek, queue, subtitle replacement, focus, and repeat. Multi-file UI interaction and audible output still need hands-on review. |
 | Playlist and library | Rust-managed session queue, selection, and optional right panel | Two queued test files are visible in the native capture. No saved playlists, media scanning, sort, reorder, metadata index, or persistent library yet; queue filtering exists but has not had an interactive review. |

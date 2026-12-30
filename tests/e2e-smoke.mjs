@@ -15,7 +15,7 @@
  *      monotonic studio speed cycling (0.5x..2.0x)
  *   7. Keyboard accessibility & modal isolation: ScrubTimeline single ±5s seek (no double-seek), ARIA menu
  *      Arrow/Escape/focus-return, native <dialog> Shortcuts & About modal isolation, input shortcut suppression
- *   8. Focus view (button / Escape / F11) & session preference persistence round-trip across reload
+ *   8–15. Focus, virtualized queue, library resume, real EQ, filters, snapshots, streams, themes and fallback
  */
 
 import assert from 'node:assert/strict';
@@ -41,6 +41,9 @@ const MIME_TYPES = {
   '.woff2': 'font/woff2',
   '.mp4': 'video/mp4',
   '.webm': 'video/webm',
+  '.mp3': 'audio/mpeg',
+  '.m3u8': 'application/vnd.apple.mpegurl',
+  '.ts': 'video/mp2t',
   '.wav': 'audio/wav',
   '.srt': 'text/plain; charset=utf-8',
   '.vtt': 'text/vtt; charset=utf-8',
@@ -168,6 +171,9 @@ function generateFixtures(fixtureDir) {
     ],
     { stdio: 'pipe' },
   );
+
+  execFileSync('ffmpeg', ['-y', '-v', 'error', '-i', betaMp4, '-c', 'copy', '-f', 'hls',
+    '-hls_time', '2', '-hls_playlist_type', 'vod', path.join(fixtureDir, 'stream.m3u8')]);
 
   fs.writeFileSync(
     toneWav,
@@ -347,11 +353,24 @@ async function runTests() {
     const context = await browser.newContext({ viewport: { width: 1340, height: 820 } });
     const page = await context.newPage();
 
+    page.setDefaultTimeout(8000);
+    const button = (name) => page.getByRole('button', { name, exact: true });
+    const checkLayout = async () => {
+      const issues = await page.evaluate(() => {
+        const nodes = document.querySelectorAll('html, body, .ms-app, .ms-transport-row, .ms-rail, .ms-topbar, .ms-workspace, .ms-side-panel, .ms-effects-body, .ms-library, .ms-panel-scroll');
+        return Array.from(nodes).filter((node) => node.scrollWidth > node.clientWidth + 1 ||
+          node.getBoundingClientRect().right > innerWidth + 1 || node.getBoundingClientRect().bottom > innerHeight + 1)
+          .map((node) => [node.className || node.tagName, node.scrollWidth, node.clientWidth]);
+      });
+      assert.deepEqual(issues, [], 'No overflowing workspace or controls');
+      assert.equal(await page.locator('vite-error-overlay').count(), 0);
+    };
+
     const consoleErrors = [];
     const corsWarnings = [];
     const pageErrors = [];
     page.on('console', (msg) => {
-      if (msg.type() === 'error') consoleErrors.push(msg.text());
+      if (['error', 'warning'].includes(msg.type())) consoleErrors.push(msg.text());
       if (/outputs zeroes|CORS access restrictions/i.test(msg.text())) {
         corsWarnings.push(msg.text());
       }
@@ -380,12 +399,20 @@ async function runTests() {
       const topbarFocus = await page.locator('.ms-topbar button:has-text("Focus")').count();
       assert.equal(topbarFocus, 0, 'Duplicate topbar Focus button must be removed');
 
+      assert.equal(await page.title(), 'MediaStrike');
+      assert.equal(new URL(page.url()).origin, baseUrl);
+      assert.equal((await page.locator('.ms-rail').boundingBox()).width, 56);
+      assert.equal(await page.locator('.ms-rail button[aria-label][title] svg').count(), 8);
+      assert.deepEqual(await page.evaluate(() => ['--ms-bg-base', '--ms-bg-panel', '--ms-accent'].map(
+        (name) => getComputedStyle(document.querySelector('.ms-app')).getPropertyValue(name).trim())),
+        ['#121212', '#181818', '#f97316']);
+      await checkLayout();
       // Check responsive min-viewport 880x560 with BOTH drawers open
       await page.setViewportSize({ width: 880, height: 560 });
-      await page.locator('.ms-topbar button:has-text("Browser")').click();
-      await page.locator('.ms-topbar button:has-text("Queue")').click();
-      await page.waitForSelector('aside[aria-label="Local folder browser"]');
+      await page.locator('button[aria-label="Media inspector"]').click();
+      await page.locator('button[aria-label="Toggle playlist"]').click();
       await page.waitForSelector('aside[aria-label="Session queue"]');
+      await checkLayout();
 
       const stageBox = await page.locator('main.ms-stage').boundingBox();
       assert.ok(stageBox && stageBox.width >= 355, `Expected center stage >= 355px at 880x560, got ${stageBox?.width}`);
@@ -398,7 +425,7 @@ async function runTests() {
       await page.setViewportSize({ width: 1340, height: 820 });
       await page.waitForFunction(() => window.innerWidth === 1340);
       await page.waitForTimeout(50);
-      const leftPanel = page.locator('aside[aria-label="Local folder browser"]');
+      const leftPanel = page.locator('aside[aria-label="Stream inspector and marks"]');
       const beforeW = (await leftPanel.boundingBox()).width;
       const leftSplitter = page.locator('[aria-label="Resize left studio drawer"]');
       await leftSplitter.focus();
@@ -410,8 +437,8 @@ async function runTests() {
       assert.equal(Math.round(resetW), 280, 'Home key on splitter should reset default width');
 
       // Close drawers cleanly
-      await page.locator('.ms-topbar button:has-text("Browser")').click();
-      await page.locator('.ms-topbar button:has-text("Queue")').click();
+      await page.locator('button[aria-label="Media inspector"]').click();
+      await page.locator('button[aria-label="Toggle playlist"]').click();
     });
 
     // -------------------------------------------------------------------------
@@ -433,7 +460,7 @@ async function runTests() {
       assert.equal(await page.title(), 'studio-reel-1080p.mp4 — MediaStrike');
 
       // Open Inspector and verify honest telemetry (NO "Hardware GPU decode" fabrication & real Size!)
-      await page.locator('.ms-topbar button:has-text("Inspector")').click();
+      await page.locator('button[aria-label="Media inspector"]').click();
       await page.waitForSelector('aside[aria-label="Stream inspector and marks"]');
       await page.waitForFunction(() => {
         const vals = Array.from(document.querySelectorAll('.ms-kv-val')).map((el) => el.textContent?.trim());
@@ -557,7 +584,7 @@ async function runTests() {
         { text: srtText, name: 'screening-notes.srt' },
       );
 
-      await page.waitForSelector('.ms-badge-accent:has-text("screening-notes.srt")');
+      await page.waitForSelector('button.ms-captions-btn[title*="screening-notes.srt"]');
 
       // Drop unsupported .txt file -> shows clear error banner WITHOUT breaking playback
       await page.evaluate(() => {
@@ -588,7 +615,7 @@ async function runTests() {
       await page.waitForFunction(() => document.title === 'studio-reel-1080p.mp4 — MediaStrike');
 
       // Open Queue drawer
-      await page.locator('.ms-topbar button:has-text("Queue")').click();
+      await page.locator('button[aria-label="Toggle playlist"]').click();
       await page.waitForSelector('aside[aria-label="Session queue"]');
       assert.equal(await page.locator('aside[aria-label="Session queue"] .ms-track-item').count(), 3);
 
@@ -608,18 +635,18 @@ async function runTests() {
       // Load subtitle onto Track 1 + nudge offset +0.2s, then switch to Track 2 -> verify strict isolation!
       const subInput = page.locator('input[accept=".srt,.vtt"]');
       await subInput.setInputFiles(fixtures.validSrt);
-      await page.locator('.ms-topbar button:has-text("Inspector")').click();
+      await page.locator('button[aria-label="Media inspector"]').click();
       await page.locator('aside[aria-label="Stream inspector and marks"] button:has-text("+0.1s")').click();
       await page.locator('aside[aria-label="Stream inspector and marks"] button:has-text("+0.1s")').click();
       assert.ok(
-        (await page.locator('aside[aria-label="Stream inspector and marks"]').innerText()).includes('+0.2s'),
+        (await page.locator('aside[aria-label="Stream inspector and marks"]').innerText()).includes('+0.20s'),
       );
 
       // Switch to Track 2 (interview-cut-02.mp4)
       await page.locator('aside[aria-label="Session queue"] button:has-text("interview-cut-02.mp4")').click();
       await page.waitForFunction(() => document.title === 'interview-cut-02.mp4 — MediaStrike');
       const inspAfterSwitch = await page.locator('aside[aria-label="Stream inspector and marks"]').innerText();
-      assert.ok(inspAfterSwitch.includes('+0.0s'), 'Subtitle offset must reset to +0.0s on track switch');
+      assert.ok(inspAfterSwitch.includes('+0.00s'), 'Subtitle offset must reset to +0.0s on track switch');
       assert.equal(
         inspAfterSwitch.includes('screening-notes.srt'),
         false,
@@ -635,7 +662,8 @@ async function runTests() {
       await page.keyboard.press('Escape');
 
       // Reorder: Move Track 2 (index 1) up to index 0
-      await page.locator('button[aria-label="Move interview-cut-02.mp4 up"]').click();
+      await page.locator('.ms-queue-row').nth(1).hover();
+      await button('Move interview-cut-02.mp4 up').click();
       const firstQueueName = await page
         .locator('aside[aria-label="Session queue"] .ms-track-name')
         .first()
@@ -643,7 +671,8 @@ async function runTests() {
       assert.equal(firstQueueName, 'interview-cut-02.mp4');
 
       // Remove 3rd track (master-mix-24bit.wav)
-      await page.locator('button[aria-label="Remove master-mix-24bit.wav from queue"]').click();
+      await page.locator('.ms-queue-row').nth(2).hover();
+      await button('Remove master-mix-24bit.wav from queue').click();
       assert.equal(await page.locator('aside[aria-label="Session queue"] .ms-track-item').count(), 2);
 
       // Repeat mode cycling via R key & end-of-stream transitions
@@ -719,14 +748,14 @@ async function runTests() {
       );
 
       // Sync offset parity between Inspector and Captions popover (+0.1s in each = +0.2s)
-      await page.locator('.ms-topbar button:has-text("Inspector")').click();
+      await page.locator('button[aria-label="Media inspector"]').click();
       await page.locator('aside[aria-label="Stream inspector and marks"] button:has-text("+0.1s")').click();
       await page.locator('button.ms-captions-btn').click();
       await page.locator('.ms-popover button:has-text("+0.1s")').click();
-      assert.ok((await page.locator('.ms-popover-sync').innerText()).includes('+0.2s'));
+      assert.ok((await page.locator('.ms-popover-sync').innerText()).includes('+0.20s'));
       await page.keyboard.press('Escape');
       assert.ok(
-        (await page.locator('aside[aria-label="Stream inspector and marks"]').innerText()).includes('+0.2s'),
+        (await page.locator('aside[aria-label="Stream inspector and marks"]').innerText()).includes('+0.20s'),
       );
 
       // With +0.2s offset, Cue 1 (0.5s..2.5s) is hidden at 0.6s and visible at 0.8s
@@ -737,7 +766,7 @@ async function runTests() {
           v.dispatchEvent(new Event('timeupdate'));
         }
       });
-      assert.equal(await page.locator('.ms-subtitle-overlay').count(), 0);
+      await page.locator('.ms-subtitle-overlay').waitFor({ state: 'detached' });
       await page.evaluate(() => {
         const v = document.querySelector('video');
         if (v) {
@@ -749,7 +778,7 @@ async function runTests() {
 
       // Toggle off & on via C shortcut
       await page.keyboard.press('c');
-      assert.equal(await page.locator('.ms-subtitle-overlay').count(), 0);
+      await page.locator('.ms-subtitle-overlay').waitFor({ state: 'detached' });
       await page.keyboard.press('c');
       await page.waitForSelector('.ms-subtitle-overlay');
 
@@ -793,7 +822,7 @@ async function runTests() {
       await page.keyboard.press(']');
 
       // Verify identical precision in TransportDeck and Inspector
-      const deckAb = await page.locator('.ms-transport-left .ms-btn-active').first().innerText();
+      const deckAb = await button('A–B loop').getAttribute('title');
       const inspText = await page.locator('aside[aria-label="Stream inspector and marks"]').innerText();
       assert.ok(deckAb.includes('0:01.5') && deckAb.includes('0:03.2'), `Unexpected deck A-B label: ${deckAb}`);
       assert.ok(inspText.includes('0:01.5') && inspText.includes('0:03.2'), 'Inspector A-B precision must match deck');
@@ -911,7 +940,7 @@ async function runTests() {
       }
       assert.equal(reachedPlusSync, true, 'Keyboard Tab navigation must reach +0.1s sync button in Captions popover');
       await page.keyboard.press('Enter');
-      assert.ok((await page.locator('.ms-popover-sync').innerText()).includes('+0.1s'));
+      assert.ok((await page.locator('.ms-popover-sync').innerText()).includes('+0.10s'));
       await page.keyboard.press('Escape');
       assert.equal(await page.locator('.ms-popover[role="dialog"]').count(), 0);
       assert.equal(
@@ -952,7 +981,7 @@ async function runTests() {
       assert.equal(await page.locator('dialog.ms-dialog[open]').count(), 0);
 
       // Search input suppresses global shortcuts
-      await page.locator('.ms-topbar button:has-text("Queue")').click();
+      await page.locator('button[aria-label="Toggle playlist"]').click();
       const qFilter = page.locator('input[aria-label="Filter queue"]');
       await qFilter.click();
       await page.keyboard.type('bsk');
@@ -1006,7 +1035,7 @@ async function runTests() {
         params.append('src', `/fixtures/interview-cut-02.mp4?cut=${i}`);
       }
       await page.goto(`${baseUrl}/?${params.toString()}`, { waitUntil: 'networkidle' });
-      await page.locator('.ms-topbar button:has-text("Queue")').click();
+      await page.locator('button[aria-label="Toggle playlist"]').click();
       await page.waitForSelector('aside[aria-label="Session queue"]');
 
       // Scroll virtualized 110-item queue all the way to the bottom
@@ -1025,6 +1054,197 @@ async function runTests() {
       assert.ok(
         (await page.locator('aside[aria-label="Session queue"] .ms-subbar').innerText()).includes('75 of 110'),
       );
+    });
+
+    await step('10. Library, folder breadcrumb, thumbnail metadata, sort, search and persistent resume', async () => {
+      await page.evaluate(() => localStorage.clear());
+      await page.goto(baseUrl, { waitUntil: 'networkidle' });
+      await button('Media library').click();
+      const picker = page.waitForEvent('filechooser');
+      await button('Open folder').click();
+      await (await picker).setFiles(tmpDir);
+      await page.waitForSelector('.ms-grid .ms-thumbnail img');
+      assert.equal(await page.locator('.ms-grid .ms-media-card').count(), 4);
+      assert.ok((await page.locator('[aria-label="Folder breadcrumb"]').innerText()).includes(path.basename(tmpDir)));
+      await page.waitForFunction(() => [...document.querySelectorAll('.ms-duration')].every((el) => !el.innerText.includes('–')));
+      await page.getByLabel('Sort by', { exact: true }).selectOption('Duration');
+      assert.equal(await page.locator('.ms-grid .ms-duration').first().innerText(), '00:03');
+      await button('Sort descending').click();
+      assert.equal(await page.locator('.ms-grid .ms-duration').first().innerText(), '00:12');
+      await page.getByLabel('Search library').fill('studio-reel');
+      assert.equal(await page.locator('.ms-grid .ms-media-card').count(), 1);
+      await checkLayout();
+      await page.locator('.ms-grid .ms-media-card').click();
+      await page.waitForFunction(() => document.querySelector('video')?.currentTime > 0);
+      assert.equal(await page.locator('.ms-library').count(), 0);
+      await page.evaluate(() => {
+        const v = document.querySelector('video');
+        v.pause();
+        v.currentTime = 6;
+      });
+      await page.waitForFunction(() => document.querySelector('.ms-timecode-btn').innerText.includes('00:06'));
+      await button('Media library').click();
+      await page.waitForSelector('.ms-shelf progress');
+      assert.ok(Math.abs(await page.locator('.ms-shelf progress').evaluate((p) => p.position) - 0.5) < 0.01);
+      await page.reload({ waitUntil: 'networkidle' });
+      await page.locator('input[webkitdirectory]').setInputFiles(tmpDir);
+      await page.locator('.ms-shelf .ms-media-card').click();
+      await page.waitForFunction(() => document.querySelector('video')?.currentTime >= 6);
+      assert.ok(await page.evaluate(() => document.querySelector('video').currentTime < 8));
+      await button('Stop').click();
+      await page.waitForFunction(() => document.querySelector('video')?.paused && !document.querySelector('video').currentTime);
+    });
+
+    await step('11. Real Web Audio bands, preset gain, bypass and video filters, crop, aspect and reset', async () => {
+      await page.addInitScript(() => {
+        const create = AudioContext.prototype.createBiquadFilter;
+        window.filters = [];
+        AudioContext.prototype.createBiquadFilter = function () {
+          const filter = create.call(this);
+          window.filters.push(filter);
+          return filter;
+        };
+      });
+      await page.goto(baseUrl + '/?src=/fixtures/studio-reel-1080p.mp4', { waitUntil: 'networkidle' });
+      await page.waitForFunction(() => window.filters.length === 10);
+      assert.deepEqual(await page.evaluate(() => window.filters.map((node) => node.frequency.value)),
+        [32, 64, 125, 250, 500, 1000, 2000, 4000, 8000, 16000]);
+      await button('Audio EQ & video effects').click();
+      assert.equal(await page.locator('.ms-bands input').count(), 10);
+      await page.getByLabel('Equalizer preset').selectOption('Cinema');
+      await page.waitForFunction(() => window.filters[0].gain.value > 5.9);
+      await page.getByRole('switch', { name: 'Enable equalizer' }).click();
+      await page.waitForFunction(() => window.filters[0].gain.value < 0.01);
+      await button('Reset EQ').click();
+      await checkLayout();
+      await button('Video effects').click();
+      await page.getByRole('slider', { name: 'Brightness' }).fill('135');
+      await page.getByRole('slider', { name: 'Crop zoom' }).fill('20');
+      await button('Flip horizontal').click();
+      await page.getByLabel('Aspect ratio').selectOption('4:3');
+      const video = page.locator('video.ms-video-el');
+      assert.ok((await video.evaluate((v) => v.style.filter)).includes('135%'));
+      assert.ok((await video.evaluate((v) => v.style.transform)).includes('-1'));
+      const box = await page.locator('.ms-video-picture-box').boundingBox();
+      assert.ok(Math.abs(box.width / box.height - 4 / 3) < 0.01);
+      await button('Reset video').click();
+      assert.equal(await page.getByRole('slider', { name: 'Brightness' }).inputValue(), '100');
+      await button('Close effects').click();
+    });
+
+    await step('12. Offscreen hover frame, real PNG download, subtitle nudges, cue list and style', async () => {
+      await page.evaluate(() => {
+        const v = document.querySelector('video');
+        v.pause();
+        v.currentTime = 1.2;
+      });
+      await page.locator('.ms-scrub-container').hover();
+      await page.waitForSelector('.ms-scrub-tooltip canvas:visible');
+      const colors = await page.locator('.ms-scrub-tooltip canvas').evaluate((canvas) => {
+        const pixels = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height).data;
+        return new Set(new Uint32Array(pixels.buffer)).size;
+      });
+      assert.ok(colors > 40, `Expected a decoded preview, found ${colors} colors`);
+      assert.ok(Math.abs(await page.evaluate(() => document.querySelector('video').currentTime) - 1.2) < 0.01);
+      const download = page.waitForEvent('download');
+      await page.keyboard.press('Shift+s');
+      const shot = await download;
+      const png = fs.readFileSync(await shot.path());
+      assert.ok(shot.suggestedFilename().endsWith('.png'));
+      assert.equal(png.subarray(1, 4).toString(), 'PNG');
+      assert.equal(png.readUInt32BE(16), 1280);
+      assert.equal(png.readUInt32BE(20), 720);
+      await button('Subtitles & sync').click();
+      await page.locator('input[accept=".srt,.vtt"]').setInputFiles(fixtures.validSrt);
+      await page.waitForSelector('.ms-cue[aria-current="true"]');
+      await button('+50 ms').click();
+      assert.equal(await page.getByRole('slider', { name: 'Subtitle delay' }).inputValue(), '0.05');
+      await button('−50 ms').click();
+      await page.getByRole('slider', { name: 'Font size' }).fill('29');
+      await page.getByRole('slider', { name: 'Background opacity' }).fill('40');
+      assert.deepEqual(await page.locator('.ms-subtitle-overlay').evaluate((el) => {
+        const style = getComputedStyle(el);
+        return [style.fontSize, style.backgroundColor];
+      }), ['29px', 'rgba(0, 0, 0, 0.4)']);
+      await page.locator('.ms-cue').last().click();
+      await page.waitForFunction(() => document.querySelector('.ms-subtitle-overlay')?.textContent.includes('Cue two'));
+      await checkLayout();
+      await button('Close effects').click();
+    });
+
+    await step('13. Command menu, network URL rejection, HTTP playback, shuffle and real HLS decoding', async () => {
+      await button('Command menu').click();
+      await page.locator('dialog[open]').getByRole('button', { name: /^Network stream/ }).click();
+      await page.getByLabel('Media URL').fill('javascript:alert(1)');
+      await button('Open stream').click();
+      await page.waitForSelector('dialog [role="alert"]');
+      await page.getByLabel('Media URL').fill(baseUrl + '/fixtures/interview-cut-02.mp4?name=demo');
+      await button('Open stream').click();
+      await page.waitForFunction(() => document.title.startsWith('interview-cut') && document.querySelector('video')?.currentTime > 0);
+      await button('Toggle playlist').click();
+      await button('Shuffle').click();
+      await button('Next track').click();
+      await page.waitForFunction(() => document.title.startsWith('studio-reel'));
+      await button('Shuffle').click();
+      await page.keyboard.press('Control+n');
+      await page.getByLabel('Media URL').fill(baseUrl + '/fixtures/stream.m3u8');
+      await button('Open stream').click();
+      await page.waitForFunction(() => document.title.startsWith('stream.m3u8') && document.querySelector('video')?.currentTime > 0.05);
+      assert.equal(await page.locator('video').evaluate((el) => el.videoWidth), 1280);
+      assert.equal(await page.locator('.ms-error-banner').count(), 0);
+      await checkLayout();
+    });
+
+    await step('14. Light and dark theme persistence, focus mode and responsive controls', async () => {
+      await button('Switch to light theme').click();
+      assert.equal(await page.locator('.ms-app').evaluate((el) => getComputedStyle(el).getPropertyValue('--ms-accent').trim()), '#c2410c');
+      await page.reload({ waitUntil: 'networkidle' });
+      assert.equal(await page.locator('.ms-app').getAttribute('data-theme'), 'light');
+      await button('Settings').click();
+      await button('Use dark theme').click();
+      await page.keyboard.press('Escape');
+      assert.equal(await page.locator('.ms-app').getAttribute('data-theme'), 'dark');
+      await button('Focus theater view').click();
+      assert.equal(await page.locator('.ms-rail, .ms-topbar, .ms-side-panel').count(), 0);
+      await checkLayout();
+      await button('Exit focus view').click();
+      for (const width of [1440, 1024, 880, 390]) {
+        await page.setViewportSize({ width, height: width === 880 ? 560 : 840 });
+        await button('Media library').click();
+        await checkLayout();
+        await button('Now playing').click();
+        await button('Audio EQ & video effects').click();
+        await checkLayout();
+        await button('Close effects').click();
+        await checkLayout();
+      }
+    });
+
+    await step('15. WebM and MP3 streams keep playing when the Web Audio source is unavailable', async () => {
+      await page.setViewportSize({ width: 1100, height: 720 });
+      await page.evaluate(() => {
+        AudioContext.prototype.createMediaElementSource = () => {
+          throw new DOMException('Unavailable for this source', 'NotSupportedError');
+        };
+      });
+      execFileSync('ffmpeg', ['-y', '-v', 'error', '-i', fixtures.betaMp4,
+        '-vf', 'scale=480:270', '-c:v', 'libvpx', '-deadline', 'realtime', '-an', path.join(tmpDir, 'test.webm')]);
+      execFileSync('ffmpeg', ['-y', '-v', 'error', '-i', fixtures.toneWav, path.join(tmpDir, 'test.mp3')]);
+      for (const ext of ['webm', 'mp3']) {
+        await button('Network stream').click();
+        await page.getByLabel('Media URL').fill(baseUrl + '/fixtures/test.' + ext);
+        await button('Open stream').click();
+        await page.waitForFunction((name) => document.title.startsWith(name) &&
+          document.querySelector('video')?.currentTime > 0.2, 'test.' + ext);
+        await button('Audio EQ & video effects').click();
+        await page.locator('.ms-effects [role="status"]').waitFor();
+        await checkLayout();
+        await button('Close effects').click();
+      }
+      await page.waitForSelector('.ms-audio-stage');
+      await button('About MediaStrike').click();
+      assert.ok((await page.locator('dialog[open]').innerText()).includes('Desktop bridge unavailable in browser'));
+      await page.keyboard.press('Escape');
     });
 
     assert.deepEqual(corsWarnings, [], `Unexpected CORS warnings: ${corsWarnings.join(' | ')}`);

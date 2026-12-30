@@ -60,7 +60,7 @@ export const DEFAULT_PREFS: StudioSessionPrefs = {
   leftTab: 'browser',
   leftWidth: 280,
   showQueuePanel: false,
-  rightWidth: 292,
+  rightWidth: 344,
   recentFiles: [],
   lastFolder: null,
 };
@@ -128,8 +128,13 @@ export async function createTrackFromPath(
   filePath: string,
   sizeBytes?: number,
 ): Promise<MediaTrackItem> {
-  const name = fileLabel(filePath);
-  const ext = extractExtension(name).toUpperCase() || 'MEDIA';
+  const remote = /^https?:\/\//i.test(filePath) ? new URL(filePath) : null;
+  const path = remote?.pathname ?? (filePath.startsWith('/') && !isTauriDesktop() ? filePath.split(/[?#]/)[0] : filePath);
+  let name = remote && path === '/' ? remote.hostname : fileLabel(path);
+  if (remote || path !== filePath) {
+    try { name = decodeURIComponent(name); } catch { /* Invalid percent encoding. */ }
+  }
+  const ext = remote && path === '/' ? 'HTTP' : extractExtension(name).toUpperCase() || 'MEDIA';
   const mediaUrl = await toPlayableMediaUrl(filePath);
   return {
     id: nextTrackId(),
@@ -153,15 +158,16 @@ export function createTrackFromBrowserFile(file: File): MediaTrackItem {
     audioOnly: isAudioOnlyFilename(file.name),
     mediaUrl: blobUrl,
     sizeBytes: file.size,
+    modified: file.lastModified,
   };
 }
 
-export async function fetchMediaContentLength(url: string): Promise<number | undefined> {
-  if (!url || url.startsWith('blob:') || url.startsWith('data:') || url.startsWith('asset:')) {
+export async function fetchMediaContentLength(url: string, signal?: AbortSignal): Promise<number | undefined> {
+  if (!url || url.startsWith('blob:') || url.startsWith('data:')) {
     return undefined;
   }
   try {
-    const resp = await fetch(url, { method: 'HEAD' });
+    const resp = await fetch(url, { method: 'HEAD', signal });
     if (!resp.ok) return undefined;
     const lenHeader = resp.headers.get('content-length');
     if (!lenHeader) return undefined;
@@ -326,7 +332,7 @@ export async function syncEnqueuePathsDesktop(
   playNew: boolean,
 ): Promise<QueueSnapshotDto | null> {
   if (!isTauriDesktop()) return null;
-  const localPaths = paths.filter((p) => !p.startsWith('blob:') && !p.startsWith('http'));
+  const localPaths = paths.filter((p) => !p.startsWith('blob:'));
   if (localPaths.length === 0) return null;
   try {
     const { invoke } = await import('@tauri-apps/api/core');
@@ -461,7 +467,7 @@ export async function pickAndScanLocalFolder(): Promise<{
 }
 
 export async function probeTrackMetadata(track: MediaTrackItem): Promise<ProbedMediaInfo | null> {
-  if (isTauriDesktop() && !track.path.startsWith('blob:')) {
+  if (isTauriDesktop() && !/^(blob:|https?:)/i.test(track.path)) {
     try {
       const { invoke } = await import('@tauri-apps/api/core');
       return await invoke<ProbedMediaInfo>('probe_media', { path: track.path });
@@ -575,4 +581,18 @@ export function partitionDroppedPaths(paths: readonly string[]): {
   const mediaPaths = paths.filter((p) => isMediaFilename(p));
   const subtitlePath = paths.find((p) => isSubtitleFilename(p)) ?? null;
   return { mediaPaths, subtitlePath };
+}
+
+export interface EngineInfo {
+  crateName: string;
+  portedModules: number;
+  totalVlcFiles: number;
+  pureRust: boolean;
+  fourccSample: string;
+}
+
+export async function getVlcEngineInfo(): Promise<EngineInfo | null> {
+  if (!isTauriDesktop()) return null;
+  const { invoke } = await import('@tauri-apps/api/core');
+  return invoke<EngineInfo>('get_vlc_engine_info');
 }

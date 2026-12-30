@@ -1,17 +1,28 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { MAX_QUEUE_ITEMS, type MediaTrackItem } from '../core/playerCore';
+import { Thumbnail } from './MediaLibrary';
+import type { Previews } from '../core/media';
+import { clockLabel } from '../core/studioCore';
+import { MAX_QUEUE_ITEMS, repeatModeLabel, type RepeatMode, type MediaTrackItem } from '../core/playerCore';
 import { useVirtualWindow } from '../core/useVirtualWindow';
 import {
   IconChevronDown,
   IconChevronUp,
   IconClose,
-  IconFilePlus,
+  IconPlus, IconShuffle, IconRepeat, IconRepeatOne, IconAudio, ToolButton,
   IconSearch,
   IconTrash,
 } from './Icons';
 
 interface QueuePanelProps {
   width: number;
+  repeat: RepeatMode;
+  shuffle: boolean;
+  previews: Previews;
+  duration: number;
+  codec?: string;
+  onRepeat: () => void;
+  onShuffle: () => void;
+  onClose: () => void;
   items: readonly MediaTrackItem[];
   currentIndex: number | null;
   onSelectTrack: (index: number) => void;
@@ -21,10 +32,10 @@ interface QueuePanelProps {
   onClearQueue: () => void;
 }
 
-const QUEUE_ROW_HEIGHT = 41;
+const QUEUE_ROW_HEIGHT = 66;
 
 export function QueuePanel({
-  width,
+  width, repeat, shuffle, previews, duration, codec, onRepeat, onShuffle, onClose,
   items,
   currentIndex,
   onSelectTrack,
@@ -73,34 +84,18 @@ export function QueuePanel({
     <aside className="ms-side-panel" style={{ width }} aria-label="Session queue">
       <div className="ms-panel-header">
         <div className="ms-panel-title-group">
-          <h2 className="ms-panel-title">Session queue</h2>
+          <h2 className="ms-panel-title">Playlist</h2>
           <span className="ms-badge" title={`Capacity: ${MAX_QUEUE_ITEMS} tracks`}>
             {items.length}
           </span>
         </div>
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
-          <button
-            type="button"
-            className="ms-btn ms-btn-compact"
-            onClick={onAddFiles}
-            title="Add local media files to session queue"
-          >
-            <IconFilePlus size={13} />
-            <span>Add</span>
-          </button>
-          {items.length > 0 && (
-            <button
-              type="button"
-              className={`ms-btn ms-btn-ghost ms-icon-btn ${confirmClear ? 'ms-btn-danger' : ''}`}
-              onClick={() => setConfirmClear((cur) => !cur)}
-              title="Clear session queue"
-              aria-label="Clear session queue"
-              aria-expanded={confirmClear}
-            >
-              <IconTrash size={14} />
-            </button>
-          )}
+        <div className="ms-queue-options">
+          <ToolButton label="Shuffle" active={shuffle} onClick={onShuffle}><IconShuffle /></ToolButton>
+          <ToolButton label={repeatModeLabel(repeat)} tip={`${repeatModeLabel(repeat)} (R)`} active={repeat !== 'off'} onClick={onRepeat}>
+            {repeat === 'one' ? <IconRepeatOne size={18} /> : <IconRepeat size={18} />}
+          </ToolButton>
+          <ToolButton label="Close playlist" onClick={onClose}><IconClose size={18} /></ToolButton>
         </div>
       </div>
 
@@ -189,7 +184,7 @@ export function QueuePanel({
           <div className="ms-panel-empty">
             <span>The session queue is empty.</span>
             <span style={{ fontSize: 12, color: 'var(--ms-text-muted)' }}>
-              Add clips above or drop video and audio files onto the stage for sequential review.
+              Add files or drop media onto the stage.
             </span>
           </div>
         ) : filteredEntries.length === 0 ? (
@@ -227,6 +222,8 @@ export function QueuePanel({
             >
               {visibleEntries.map(({ item, index }) => {
                 const isActive = currentIndex === index;
+                const preview = previews.get(item.mediaUrl);
+                const seconds = (isActive && duration) || preview?.duration;
                 const isDragOver = dragOverIdx === index && dragFromIdx !== index;
                 return (
                   <li
@@ -268,17 +265,17 @@ export function QueuePanel({
                       onClick={() => onSelectTrack(index)}
                       title={canDragReorder ? `${item.path} (drag row to reorder)` : item.path}
                     >
-                      <span className="ms-track-num">
-                        {isActive ? (
-                          <span className="ms-active-dot" aria-hidden="true" />
-                        ) : (
-                          String(index + 1).padStart(2, '0')
-                        )}
+                      <span className="ms-track-art">
+                        <Thumbnail item={item} preview={preview} />
+                        {isActive && <span className="ms-now-icon"><IconAudio size={19} /></span>}
                       </span>
-                      <span className="ms-ext-tag">{item.extension}</span>
-                      <div className="ms-track-info">
+                      <span className="ms-track-info">
                         <span className="ms-track-name">{item.name}</span>
-                      </div>
+                        <span className="ms-track-meta">
+                          <span className="ms-ext-tag">{isActive && codec ? codec : item.extension}</span>
+                          <span>{seconds ? clockLabel(seconds) : '–:––'}</span>
+                        </span>
+                      </span>
                     </button>
 
                     <div className="ms-row-actions">
@@ -318,6 +315,11 @@ export function QueuePanel({
             </ul>
           </div>
         )}
+      </div>
+      <div className="ms-panel-footer">
+        <button className="ms-btn" onClick={onAddFiles}><IconPlus />Add files</button>
+        <button className="ms-btn ms-btn-ghost" aria-label="Clear session queue" disabled={!items.length}
+          aria-expanded={confirmClear} onClick={() => setConfirmClear(!confirmClear)}><IconTrash />Clear</button>
       </div>
     </aside>
   );

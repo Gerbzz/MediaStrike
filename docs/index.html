@@ -7,7 +7,7 @@
   <meta name="description" content="Press play on media you already have. MediaStrike is a free, open-source dark-studio Windows video and audio player with precision scrubbing, A–B loops, a 1,000-track session queue, and SRT/VTT caption sync.">
   <link rel="canonical" href="https://gerbzz.github.io/MediaStrike/">
   <meta property="og:title" content="MediaStrike — Dark-studio local media player for Windows">
-  <meta property="og:description" content="Hardware-decoded local video and audio screening with a resizable 3-pane studio workspace, A–B loop brackets, bookmarks, and pure-Rust SRT/VTT caption sync.">
+  <meta property="og:description" content="Play local media or network streams with a thumbnail library, equalizer, video effects and subtitle sync.">
   <meta property="og:type" content="website">
   <meta property="og:url" content="https://gerbzz.github.io/MediaStrike/">
   <meta property="og:image" content="https://gerbzz.github.io/MediaStrike/assets/mediastrike-workspace.png">
@@ -200,15 +200,15 @@
             <button type="button" class="nv-plate-trigger nv-vitrine-trigger" id="nv-focal-btn" data-open-id="ms-workspace" aria-label="Open capture in detail" aria-haspopup="dialog">
               <span class="nv-vitrine-case" id="nv-focal-vitrine">
                 <span class="nv-vitrine-glow" aria-hidden="true"></span>
-                <img id="nv-focal-img" src="assets/mediastrike-workspace.png" alt="MediaStrike 3-pane dark-studio workspace playing a 1080p clip with SRT captions, A-B loop range, and session queue" width="1440" height="810">
+                <img id="nv-focal-img" src="assets/mediastrike-workspace.png" alt="MediaStrike playing The Last Lookout with a thumbnail playlist and timeline in dark mode" width="1440" height="900">
               </span>
             </button>
             <figcaption class="nv-caption">
               <div class="nv-caption-primary">
-                <button type="button" class="nv-caption-link" id="nv-focal-title-link" data-open-id="ms-workspace">Dark-studio 3-pane screening</button>
+                <button type="button" class="nv-caption-link" id="nv-focal-title-link" data-open-id="ms-workspace">Now playing and playlist</button>
                 <button type="button" class="nv-motion-toggle" id="nv-motion-toggle" hidden>Play recording</button>
               </div>
-              <p class="nv-narrative-text" id="nv-focal-narrative">Browse a local folder on the left, review hardware-decoded video with frosted captions in the center, and manage up to 1,000 tracks on the right.</p>
+              <p class="nv-narrative-text" id="nv-focal-narrative">Open a film from the library, preview frames on the timeline and manage up to 1,000 tracks in the playlist.</p>
             </figcaption>
           </figure>
           <nav class="nv-scrubber" id="nv-scrubber" aria-label="Capture gallery">
@@ -224,7 +224,7 @@
                   aria-valuemin="1"
                   aria-valuemax="6"
                   aria-valuenow="1"
-                  aria-valuetext="Dark-studio 3-pane screening"
+                  aria-valuetext="Now playing and playlist"
                 >
                   <div class="nv-scrubber-fill" id="nv-scrubber-fill"></div>
                   <span class="nv-scrubber-thumb" id="nv-scrubber-thumb" aria-hidden="true"></span>
@@ -258,13 +258,13 @@
           </div>
           <div class="nv-cursor-bar" id="nv-feature-bar" role="group" aria-label="Explore MediaStrike screening modes">
             <p class="nv-cursor-heading">Screening workflows</p>
-            <button type="button" class="nv-cursor-chip is-active" data-feature-chip="ms-workspace" data-note="Drag-resizable left Browser / Inspector (220–440px), center screening stage, and right 1,000-track Session Queue.">3-Pane Studio</button>
+            <button type="button" class="nv-cursor-chip is-active" data-feature-chip="ms-workspace" data-note="Browse the media library, adjust effects and resize the playlist while a clip plays.">Studio layout</button>
             <button type="button" class="nv-cursor-chip" data-feature-chip="ms-ab-loop" data-note="Pin A ([) and B (]) brackets on the scrub timeline to loop any pass seamlessly, or press B to mark exact playhead timestamps.">A–B Loop</button>
             <button type="button" class="nv-cursor-chip" data-feature-chip="ms-subtitles" data-note="Pure-Rust .srt and .vtt parser with inline tag stripping, ffmpeg embedded track extraction, and ±0.1s real-time sync offset.">SRT &amp; VTT</button>
             <button type="button" class="nv-cursor-chip" data-feature-chip="ms-focus" data-note="Press F11 or double-click the stage to hide both side panels for distraction-free screening with a compact transport dock.">Focus View</button>
             <button type="button" class="nv-cursor-chip" data-feature-chip="ms-audio" data-note="Audio files (FLAC, WAV, MP3, M4A, AAC, OGG, OPUS) switch cleanly to a real Web Audio 24-band FFT spectrum stage.">Audio Stage</button>
             <button type="button" class="nv-cursor-chip" data-feature-chip="ms-cli" data-note="Launch directly from PowerShell or Explorer with multiple clip paths, --subtitle captions.srt, and --focus-view.">CLI Launch</button>
-            <p class="nv-cursor-note" id="nv-feature-note" aria-live="polite">Drag-resizable left Browser / Inspector (220–440px), center screening stage, and right 1,000-track Session Queue.</p>
+            <p class="nv-cursor-note" id="nv-feature-note" aria-live="polite">Browse the media library, adjust effects and resize the playlist while a clip plays.</p>
           </div>
         </div>
         <figure class="nv-vitrine-item">

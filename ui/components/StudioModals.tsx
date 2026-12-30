@@ -1,4 +1,6 @@
-import { useEffect, useId, useRef } from 'react';
+import { isTauriDesktop, type EngineInfo } from '../core/bridge';
+import { streamUrl } from '../core/studioCore';
+import { useEffect, useId, useRef, useState } from 'react';
 import {
   IconClose,
   MediaStrikeBrandMark,
@@ -96,13 +98,16 @@ const SHORTCUT_GROUPS = [
       { key: ']', action: 'Set A–B loop end' },
       { key: '\\', action: 'Clear A–B loop' },
       { key: 'B', action: 'Bookmark playhead time' },
+      { key: 'Shift+S', action: 'Save snapshot as PNG' },
     ],
   },
   {
     title: 'Workspace',
     items: [
       { key: 'Ctrl+O', action: 'Open media files' },
-      { key: 'Ctrl+B', action: 'Toggle folder browser' },
+      { key: 'Ctrl+B', action: 'Toggle media library' },
+      { key: 'Ctrl+N', action: 'Open network stream' },
+      { key: 'Ctrl+K', action: 'Command menu' },
       { key: 'Ctrl+I', action: 'Toggle stream inspector' },
       { key: 'Ctrl+Q', action: 'Toggle session queue' },
       { key: 'F11', action: 'Toggle focus view' },
@@ -155,10 +160,11 @@ export function ShortcutsModal({ open, onClose }: ShortcutsModalProps) {
 interface AboutModalProps {
   open: boolean;
   configDir: string;
+  engine: EngineInfo | null;
   onClose: () => void;
 }
 
-export function AboutModal({ open, configDir, onClose }: AboutModalProps) {
+export function AboutModal({ open, configDir, engine, onClose }: AboutModalProps) {
   const titleId = useId();
 
   return (
@@ -182,20 +188,21 @@ export function AboutModal({ open, configDir, onClose }: AboutModalProps) {
             MediaStrike
           </h2>
           <span style={{ color: 'var(--ms-text-secondary)', fontSize: 12.5 }}>
-            Local video &amp; audio screening player · Version 0.2.0
+            Video &amp; audio player · Version 0.2.0
           </span>
         </div>
 
         <div className="ms-modal-divider">
           <dl className="ms-kv-grid" style={{ gridTemplateColumns: '90px minmax(0, 1fr)' }}>
             <dt className="ms-kv-key">Runtime</dt>
-            <dd className="ms-kv-val">Tauri 2 · Rust Core · WebView2</dd>
+            <dd className="ms-kv-val">{isTauriDesktop() ? 'Tauri 2 · WebView playback' : 'Browser playback'}</dd>
+            <EngineStatus engine={engine} />
             <dt className="ms-kv-key">Config path</dt>
             <dd className="ms-kv-val" title={configDir}>
-              {configDir}
+              {isTauriDesktop() ? configDir : "Browser storage"}
             </dd>
             <dt className="ms-kv-key">License</dt>
-            <dd className="ms-kv-val">MIT · PWDS Strike geometric mark</dd>
+            <dd className="ms-kv-val">MIT · vlc-rust LGPL-2.1-or-later</dd>
           </dl>
         </div>
 
@@ -205,5 +212,58 @@ export function AboutModal({ open, configDir, onClose }: AboutModalProps) {
         </div>
       </div>
     </ModalDialogShell>
+  );
+}
+
+export function EngineStatus({ engine }: { engine: EngineInfo | null }) {
+  return (
+    <>
+      <dt>Engine</dt>
+      <dd>{engine ? `${engine.crateName} · ${engine.pureRust ? 'Pure Rust' : 'Mixed'}` :
+        isTauriDesktop() ? 'Bridge unavailable' : 'Desktop bridge unavailable in browser'}</dd>
+      {engine && <>
+        <dt>Sources ported</dt><dd>{engine.portedModules.toLocaleString('en-US')} / {engine.totalVlcFiles.toLocaleString('en-US')}</dd>
+        <dt>FourCC test</dt><dd>{engine.fourccSample}</dd>
+      </>}
+    </>
+  );
+}
+
+export function StudioDialog({ title, children, onClose }: {
+  title: string; children: React.ReactNode; onClose: () => void;
+}) {
+  const id = useId();
+  return (
+    <ModalDialogShell titleId={id} open narrow onClose={onClose}>
+      <div className="ms-modal-body">
+        <div className="ms-modal-header">
+          <h2 id={id}>{title}</h2>
+          <button className="ms-tool" aria-label="Close dialog" onClick={onClose}><IconClose size={17} /></button>
+        </div>
+        {children}
+      </div>
+    </ModalDialogShell>
+  );
+}
+
+export function NetworkStream({ onOpen, onClose }: { onOpen: (url: string) => void; onClose: () => void }) {
+  const [input, setInput] = useState('');
+  const [invalid, setInvalid] = useState(false);
+  return (
+    <StudioDialog title="Network stream" onClose={onClose}>
+      <form onSubmit={(event) => {
+        event.preventDefault();
+        const url = streamUrl(input);
+        if (url) onOpen(url);
+        else setInvalid(true);
+      }}>
+        <label htmlFor="stream-url">Media URL</label>
+        <input id="stream-url" placeholder="https://example.com/live.m3u8" autoComplete="off" autoFocus
+          aria-invalid={invalid} value={input} onChange={(e) => { setInput(e.target.value); setInvalid(false); }} />
+        {invalid ? <p role="alert">Enter a valid HTTP or HTTPS address without a username or password.</p> :
+          <p>Open a direct link to an HLS playlist, MP4, WebM or audio file.</p>}
+        <button className="ms-btn ms-btn-primary" type="submit">Open stream</button>
+      </form>
+    </StudioDialog>
   );
 }

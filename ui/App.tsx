@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   DEFAULT_PREFS,
+  getVlcEngineInfo, type EngineInfo,
   SUPPORTED_AUDIO_EXTENSIONS,
   SUPPORTED_VIDEO_EXTENSIONS,
   SessionQueue,
@@ -28,13 +29,11 @@ import {
   shouldSuppressPlayerShortcuts,
   subscribeDesktopDragDrop,
   syncEnqueuePathsDesktop,
-  syncOpenOrSelectPathDesktop,
   syncQueueClearDesktop,
   syncQueueCycleRepeatDesktop,
   syncQueueMoveDesktop,
   syncQueueRemoveDesktop,
   syncQueueSelectDesktop,
-  syncQueueStepDesktop,
   updateAbLoopA,
   updateAbLoopB,
   validateRate,
@@ -46,24 +45,22 @@ import {
   type SubtitleSource,
   type TimeBookmark,
 } from './core/appRuntime';
-import {
-  IconFilePlus,
-  IconFolderOpen,
-  IconInfo,
-  IconInspector,
-  IconKeyboard,
-  IconQueue,
-  MediaStrikeBrandMark,
-} from './components/Icons';
+import { StudioChrome, type StudioModal } from './components/StudioChrome';
+import { MediaLibrary } from './components/MediaLibrary';
+import { EffectsDrawer, type EffectsTab } from './components/EffectsDrawer';
+import { FLAT_EQ, ORIGINAL_VIDEO, watchKey } from './core/studioCore';
+import { snapshot, usePreviews } from './core/media';
+import { usePlaybackHistory } from './core/usePlaybackHistory';
 import { LeftStudioPanel } from './components/LeftStudioPanel';
 import { QueuePanel } from './components/QueuePanel';
-import { ScreeningStage } from './components/ScreeningStage';
+import { ScreeningStage, StudioNotices } from './components/ScreeningStage';
 import { AboutModal, ShortcutsModal } from './components/StudioModals';
 import { TransportDeck } from './components/TransportDeck';
 
 const MIN_STAGE_WIDTH = 360;
-const MIN_LEFT_DRAWER = 220;
-const MIN_RIGHT_DRAWER = 230;
+const RAIL_WIDTH = 56;
+const MIN_LEFT_DRAWER = 260;
+const MIN_RIGHT_DRAWER = 265;
 const MAX_DRAWER_WIDTH = 440;
 const SPLITTER_WIDTH = 5;
 
@@ -71,6 +68,11 @@ const BROWSER_MEDIA_ACCEPT = [
   ...SUPPORTED_VIDEO_EXTENSIONS.map((ext) => `.${ext}`),
   ...SUPPORTED_AUDIO_EXTENSIONS.map((ext) => `.${ext}`),
 ].join(',');
+
+function readSetting(name: string, fallback: string) {
+  try { return localStorage.getItem(`mediastrike.${name}`) ?? fallback; }
+  catch { return fallback; }
+}
 
 export function App() {
   const appRootRef = useRef<HTMLDivElement | null>(null);
@@ -82,7 +84,8 @@ export function App() {
   const subtitleOwnerTrackIdRef = useRef<string | null>(null);
   const ownedBlobUrlsRef = useRef<Set<string>>(new Set());
   const statusTimerRef = useRef<number | null>(null);
-  const lastOpenedDrawerRef = useRef<'left' | 'right'>('right');
+  const [lastDrawer, setLastDrawer] = useState<'left' | 'right'>('right');
+  const [effectsWidth, setEffectsWidth] = useState(406);
 
   const [queue, setQueue] = useState<SessionQueue>(() => new SessionQueue());
   const queueRef = useRef<SessionQueue>(queue);
@@ -129,7 +132,57 @@ export function App() {
   const [showAbout, setShowAbout] = useState(false);
   const [resizingSide, setResizingSide] = useState<'left' | 'right' | null>(null);
 
+  const [modal, setModal] = useState<StudioModal>(null);
+  const [libraryOpen, setLibraryOpen] = useState(false);
+  const [effectsTab, setEffectsTab] = useState<EffectsTab | null>(null);
+  const [videoEffects, setVideoEffects] = useState(ORIGINAL_VIDEO);
+  const [eq, setEQ] = useState(FLAT_EQ);
+  const [audioUnavailable, setAudioUnavailable] = useState(false);
+  const [fontSize, setFontSize] = useState(24);
+  const [opacity, setOpacity] = useState(70);
+  const [engine, setEngine] = useState<EngineInfo | null>(null);
+  const [shuffle, setShuffle] = useState(false);
+  const shuffled = useRef<string[]>([]);
+  const [dark, setDark] = useState(() => readSetting('theme', 'dark') !== 'light');
+  const [resume, setResume] = useState(() => readSetting('resume', 'true') !== 'false');
+  const [recent, setRecent] = useState<MediaTrackItem[]>([]);
+  const [addedFiles, setAddedFiles] = useState<MediaTrackItem[]>([]);
+  const addToLibrary = useRef(false);
+  const { history, record, flush } = usePlaybackHistory();
   const activeTrack = queue.currentItem();
+
+  useEffect(() => {
+    void getVlcEngineInfo().then(setEngine).catch(() => setEngine(null));
+  }, []);
+
+  useEffect(() => {
+    document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+    try {
+      localStorage.setItem('mediastrike.theme', dark ? 'dark' : 'light');
+      localStorage.setItem('mediastrike.resume', String(resume));
+    } catch { /* Storage is optional. */ }
+  }, [dark, resume]);
+
+  useEffect(() => {
+    if (!isTauriDesktop()) return;
+    let cancelled = false;
+    void Promise.all(prefs.recentFiles.map((path) => createTrackFromPath(path)))
+      .then((tracks) => { if (!cancelled) setRecent(tracks); })
+      .catch(() => { if (!cancelled) setRecent([]); });
+    return () => { cancelled = true; };
+  }, [prefs.recentFiles]);
+
+  const library = useMemo(() => {
+    const items = new Map<string, MediaTrackItem>();
+    for (const t of [...recent, ...addedFiles, ...folderItems, ...queue.items()]) {
+      items.set(t.mediaUrl, t);
+    }
+    return Array.from(items.values());
+  }, [queue, folderItems, addedFiles, recent]);
+  const libraryVisible = libraryOpen && !focusView;
+  const inspector = !effectsTab && prefs.showLeftPanel && prefs.leftTab === 'inspector';
+  const leftMin = effectsTab ? 344 : MIN_LEFT_DRAWER;
+  const leftWidth = effectsTab ? effectsWidth : prefs.leftWidth;
 
   const flashStatus = useCallback((message: string, autoClearMs = 4000) => {
     if (statusTimerRef.current !== null) {
@@ -159,6 +212,7 @@ export function App() {
       const retained = new Set<string>();
       for (const t of nextQueueItems) retained.add(t.mediaUrl);
       for (const t of nextFolderItems) retained.add(t.mediaUrl);
+      for (const t of addedFiles) retained.add(t.mediaUrl);
       for (const url of Array.from(ownedBlobUrlsRef.current)) {
         if (!retained.has(url)) {
           URL.revokeObjectURL(url);
@@ -166,7 +220,7 @@ export function App() {
         }
       }
     },
-    [],
+    [addedFiles],
   );
 
   // Clean up transient status timer and all owned Blob URLs on unmount
@@ -210,13 +264,37 @@ export function App() {
 
   // Persist user preferences cleanly outside state updaters (React 19 StrictMode pure)
   const updatePrefs = useCallback((patch: Partial<StudioSessionPrefs>) => {
-    if (patch.showLeftPanel === true) lastOpenedDrawerRef.current = 'left';
-    if (patch.showQueuePanel === true) lastOpenedDrawerRef.current = 'right';
+    if (patch.showLeftPanel === true) setLastDrawer('left');
+    if (patch.showQueuePanel === true) setLastDrawer('right');
     const next = { ...prefsRef.current, ...patch };
     prefsRef.current = next;
     setPrefs(next);
     void persistSessionPrefs(next);
   }, []);
+
+  const showStage = useCallback(() => {
+    setLibraryOpen(false);
+    setEffectsTab(null);
+    if (prefsRef.current.showLeftPanel) updatePrefs({ showLeftPanel: false });
+  }, [updatePrefs]);
+
+  const openLibrary = useCallback(() => {
+    setEffectsTab(null);
+    setLibraryOpen((open) => !open);
+  }, []);
+
+  const takeSnapshot = useCallback(async () => {
+    const el = mediaRef.current;
+    if (!el || !activeTrack || activeTrack.audioOnly) return;
+    try {
+      await snapshot(el, videoEffects, activeTrack.name);
+      flashStatus('PNG snapshot captured');
+    } catch (err) {
+      setError(err instanceof DOMException && err.name === 'SecurityError'
+        ? 'This server does not allow snapshots. Try a local copy.'
+        : err instanceof Error ? err.message : String(err));
+    }
+  }, [activeTrack, videoEffects, flashStatus]);
 
   // Bootstrap desktop launch state, restore lastFolder, or load URL query fixtures
   useEffect(() => {
@@ -299,6 +377,7 @@ export function App() {
               const file = new File([text], srtUrl.split('/').pop() || 'captions.srt');
               const sub = await parseBrowserSubtitleFile(file);
               if (!cancelled) {
+                if (initialTrackId !== queueRef.current.currentItem()?.id) return;
                 subtitleOwnerTrackIdRef.current = initialTrackId;
                 setSubtitleTracks([sub]);
                 setActiveSubtitleId(sub.id);
@@ -324,6 +403,7 @@ export function App() {
   // Probe stream metadata and isolate per-clip markers & subtitles on track switch
   useEffect(() => {
     setPosition(0);
+    setPlaying(false);
     setDuration(0);
     setBufferedEnd(0);
     setVideoDimensions(null);
@@ -351,7 +431,11 @@ export function App() {
     let cancelled = false;
 
     // Fetch byte size for HTTP preview streams when not already known
-    if (activeTrack.sizeBytes === undefined && !isTauriDesktop()) {
+    if (isTauriDesktop() && !/^(https?:|blob:)/i.test(activeTrack.path) && prefsRef.current.recentFiles[0] !== activeTrack.path) {
+      updatePrefs({ recentFiles: [activeTrack.path, ...prefsRef.current.recentFiles.filter((p) => p !== activeTrack.path)].slice(0, 12) });
+    }
+    if (activeTrack.sizeBytes === undefined && !isTauriDesktop() &&
+        new URL(activeTrack.mediaUrl, location.href).origin === location.origin) {
       void fetchMediaContentLength(activeTrack.mediaUrl).then((len) => {
         if (!cancelled && len !== undefined) {
           setResolvedUrlSize(len);
@@ -359,7 +443,7 @@ export function App() {
       });
     }
 
-    if (isTauriDesktop() && !activeTrack.path.startsWith('blob:')) {
+    if (isTauriDesktop() && !/^(blob:|https?:)/i.test(activeTrack.path)) {
       setProbingMedia(true);
       void probeTrackMetadata(activeTrack).then((probed) => {
         if (!cancelled) {
@@ -371,8 +455,9 @@ export function App() {
 
     return () => {
       cancelled = true;
+      flush();
     };
-  }, [activeTrack?.id]);
+  }, [activeTrack?.id, flush, updatePrefs]);
 
   // Synchronize HTMLMediaElement audio & playback rate settings across track transitions
   useEffect(() => {
@@ -389,71 +474,43 @@ export function App() {
     }
   }, [activeTrack?.id, prefs.volume, prefs.muted, prefs.speed, updatePrefs]);
 
-  // Compute responsive drawer layout so center stage ALWAYS keeps >= MIN_STAGE_WIDTH
+  // Leave room for the stage. On small screens, show the last requested drawer.
   const layout = useMemo(() => {
-    const wantLeft = !focusView && prefs.showLeftPanel;
-    const wantRight = !focusView && prefs.showQueuePanel;
-
-    if (!wantLeft && !wantRight) {
-      return { showLeft: false, showRight: false, leftWidth: 0, rightWidth: 0 };
+    const space = viewportWidth - RAIL_WIDTH;
+    let showLeft = !focusView && !libraryOpen && Boolean(effectsTab || inspector);
+    let showRight = !focusView && !libraryOpen && prefs.showQueuePanel;
+    if (showLeft && showRight && space < leftMin + MIN_RIGHT_DRAWER + MIN_STAGE_WIDTH + 2 * SPLITTER_WIDTH) {
+      showLeft = lastDrawer === 'left';
+      showRight = !showLeft;
     }
+    const available = space - MIN_STAGE_WIDTH - SPLITTER_WIDTH;
+    const left = Math.min(MAX_DRAWER_WIDTH, Math.max(leftMin, Math.min(leftWidth,
+      available - (showRight ? MIN_RIGHT_DRAWER + SPLITTER_WIDTH : 0))));
+    const right = Math.min(MAX_DRAWER_WIDTH, Math.max(MIN_RIGHT_DRAWER, Math.min(prefs.rightWidth,
+      available - (showLeft ? left + SPLITTER_WIDTH : 0))));
+    return { showLeft, showRight, leftWidth: left, rightWidth: right };
+  }, [viewportWidth, focusView, libraryOpen, effectsTab, inspector, lastDrawer, prefs.showQueuePanel, prefs.rightWidth, leftMin, leftWidth]);
 
-    if (wantLeft && wantRight) {
-      const minNeeded = MIN_LEFT_DRAWER + MIN_RIGHT_DRAWER + MIN_STAGE_WIDTH + SPLITTER_WIDTH * 2;
-      if (viewportWidth < minNeeded) {
-        // Below ~820px, keep the most recently opened drawer so the stage stays usable
-        const keepLeft = lastOpenedDrawerRef.current === 'left';
-        const avail = Math.max(MIN_LEFT_DRAWER, viewportWidth - MIN_STAGE_WIDTH - SPLITTER_WIDTH);
-        return keepLeft
-          ? {
-              showLeft: true,
-              showRight: false,
-              leftWidth: Math.min(prefs.leftWidth, avail, MAX_DRAWER_WIDTH),
-              rightWidth: 0,
-            }
-          : {
-              showLeft: false,
-              showRight: true,
-              leftWidth: 0,
-              rightWidth: Math.min(prefs.rightWidth, avail, MAX_DRAWER_WIDTH),
-            };
-      }
+  const previews = usePreviews(library, libraryVisible ? library : layout.showRight ? queue.items() : null);
 
-      const maxCombined = viewportWidth - MIN_STAGE_WIDTH - SPLITTER_WIDTH * 2;
-      let leftW = Math.min(MAX_DRAWER_WIDTH, Math.max(MIN_LEFT_DRAWER, prefs.leftWidth));
-      let rightW = Math.min(MAX_DRAWER_WIDTH, Math.max(MIN_RIGHT_DRAWER, prefs.rightWidth));
-      if (leftW + rightW > maxCombined) {
-        const excess = leftW + rightW - maxCombined;
-        const leftSlack = leftW - MIN_LEFT_DRAWER;
-        const rightSlack = rightW - MIN_RIGHT_DRAWER;
-        const totalSlack = leftSlack + rightSlack;
-        if (totalSlack > 0) {
-          leftW = Math.round(leftW - (excess * leftSlack) / totalSlack);
-          rightW = Math.round(rightW - (excess * rightSlack) / totalSlack);
-        } else {
-          leftW = MIN_LEFT_DRAWER;
-          rightW = MIN_RIGHT_DRAWER;
-        }
-      }
-      return { showLeft: true, showRight: true, leftWidth: leftW, rightWidth: rightW };
-    }
+  const toggleInspector = useCallback(() => {
+    setLibraryOpen(false);
+    setEffectsTab(null);
+    updatePrefs({ leftTab: 'inspector', showLeftPanel: !inspector || !layout.showLeft });
+  }, [inspector, layout.showLeft, updatePrefs]);
 
-    const avail = Math.max(MIN_LEFT_DRAWER, viewportWidth - MIN_STAGE_WIDTH - SPLITTER_WIDTH);
-    if (wantLeft) {
-      return {
-        showLeft: true,
-        showRight: false,
-        leftWidth: Math.min(MAX_DRAWER_WIDTH, Math.max(MIN_LEFT_DRAWER, Math.min(prefs.leftWidth, avail))),
-        rightWidth: 0,
-      };
-    }
-    return {
-      showLeft: false,
-      showRight: true,
-      leftWidth: 0,
-      rightWidth: Math.min(MAX_DRAWER_WIDTH, Math.max(MIN_RIGHT_DRAWER, Math.min(prefs.rightWidth, avail))),
-    };
-  }, [focusView, prefs.showLeftPanel, prefs.showQueuePanel, prefs.leftWidth, prefs.rightWidth, viewportWidth]);
+  const toggleEffects = (tab: EffectsTab) => {
+    setLibraryOpen(false);
+    setLastDrawer('left');
+    if (prefs.showLeftPanel) updatePrefs({ showLeftPanel: false });
+    const sameTool = effectsTab === tab || (tab === 'audio' && effectsTab === 'video');
+    setEffectsTab(layout.showLeft && sameTool ? null : tab);
+  };
+
+  const toggleQueue = useCallback(() => {
+    setLibraryOpen(false);
+    updatePrefs({ showQueuePanel: !layout.showRight });
+  }, [layout.showRight, updatePrefs]);
 
   // Drag-resize handlers for left & right studio panels (clamped against MIN_STAGE_WIDTH)
   useEffect(() => {
@@ -463,15 +520,16 @@ export function App() {
         const otherUsed = layout.showRight ? layout.rightWidth + SPLITTER_WIDTH : 0;
         const maxAllowed = Math.min(
           MAX_DRAWER_WIDTH,
-          Math.max(MIN_LEFT_DRAWER, window.innerWidth - otherUsed - MIN_STAGE_WIDTH - SPLITTER_WIDTH),
+          Math.max(leftMin, window.innerWidth - RAIL_WIDTH - otherUsed - MIN_STAGE_WIDTH - SPLITTER_WIDTH),
         );
-        const clamped = Math.min(maxAllowed, Math.max(MIN_LEFT_DRAWER, e.clientX));
-        setPrefs((prev) => ({ ...prev, leftWidth: Math.round(clamped) }));
+        const clamped = Math.min(maxAllowed, Math.max(leftMin, e.clientX - RAIL_WIDTH));
+        if (effectsTab) setEffectsWidth(Math.round(clamped));
+        else setPrefs((prev) => ({ ...prev, leftWidth: Math.round(clamped) }));
       } else {
         const otherUsed = layout.showLeft ? layout.leftWidth + SPLITTER_WIDTH : 0;
         const maxAllowed = Math.min(
           MAX_DRAWER_WIDTH,
-          Math.max(MIN_RIGHT_DRAWER, window.innerWidth - otherUsed - MIN_STAGE_WIDTH - SPLITTER_WIDTH),
+          Math.max(MIN_RIGHT_DRAWER, window.innerWidth - RAIL_WIDTH - otherUsed - MIN_STAGE_WIDTH - SPLITTER_WIDTH),
         );
         const clamped = Math.min(maxAllowed, Math.max(MIN_RIGHT_DRAWER, window.innerWidth - e.clientX));
         setPrefs((prev) => ({ ...prev, rightWidth: Math.round(clamped) }));
@@ -479,10 +537,7 @@ export function App() {
     };
     const onUp = () => {
       setResizingSide(null);
-      setPrefs((curr) => {
-        void persistSessionPrefs(curr);
-        return curr;
-      });
+      void persistSessionPrefs(prefsRef.current);
     };
     window.addEventListener('pointermove', onMove);
     window.addEventListener('pointerup', onUp);
@@ -490,7 +545,7 @@ export function App() {
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', onUp);
     };
-  }, [resizingSide, layout.showLeft, layout.showRight, layout.leftWidth, layout.rightWidth]);
+  }, [resizingSide, effectsTab, leftMin, layout.showLeft, layout.showRight, layout.leftWidth, layout.rightWidth]);
 
   const hydrateSizesFromSnapshot = useCallback(
     (snapshot: Awaited<ReturnType<typeof syncEnqueuePathsDesktop>>) => {
@@ -529,7 +584,7 @@ export function App() {
   );
 
   const enqueueTracks = useCallback(
-    (tracks: MediaTrackItem[], playNew: boolean, syncDesktop = true): MediaTrackItem | null => {
+    (tracks: MediaTrackItem[], playNew: boolean): MediaTrackItem | null => {
       if (tracks.length === 0) {
         setError('No supported local media files were selected');
         return null;
@@ -537,12 +592,20 @@ export function App() {
 
       const next = queueRef.current.clone();
       const { firstAdded, truncated } = next.enqueue(tracks);
+      if (truncated) {
+        const accepted = firstAdded === null ? 0 : next.items().length - firstAdded;
+        for (const { mediaUrl } of tracks.slice(accepted)) {
+          if (mediaUrl.startsWith('blob:') && !ownedBlobUrlsRef.current.has(mediaUrl)) URL.revokeObjectURL(mediaUrl);
+        }
+        tracks = tracks.slice(0, accepted);
+      }
       if (firstAdded === null) {
         setError('The session queue is full (1,000 files)');
         return null;
       }
 
       registerBlobTracks(tracks);
+      if (playNew) setLibraryOpen(false);
 
       if (truncated) {
         setError('The session queue reached its 1,000-file limit');
@@ -557,13 +620,6 @@ export function App() {
         if (chosen) {
           activatedTrack = chosen;
           flashStatus(`Playing ${chosen.name}`);
-          if (!chosen.path.startsWith('blob:')) {
-            const recent = [
-              chosen.path,
-              ...prefsRef.current.recentFiles.filter((p) => p !== chosen.path),
-            ].slice(0, 12);
-            updatePrefs({ recentFiles: recent });
-          }
         }
       } else {
         flashStatus(`Added ${tracks.length} file${tracks.length === 1 ? '' : 's'} to queue`);
@@ -572,16 +628,11 @@ export function App() {
       queueRef.current = next;
       setQueue(next);
 
-      if (syncDesktop) {
-        void syncEnqueuePathsDesktop(
-          tracks.map((t) => t.path),
-          playNew,
-        ).then((snapshot) => hydrateSizesFromSnapshot(snapshot));
-      }
+      void syncEnqueuePathsDesktop(tracks.map((t) => t.path), playNew).then(hydrateSizesFromSnapshot);
 
       return activatedTrack ?? tracks[0] ?? null;
     },
-    [updatePrefs, flashStatus, registerBlobTracks, hydrateSizesFromSnapshot],
+    [flashStatus, registerBlobTracks, hydrateSizesFromSnapshot],
   );
 
   // Subscribe to Tauri 2 native OS drag-and-drop events (fixes broken Windows Explorer file drops)
@@ -616,6 +667,7 @@ export function App() {
             }
             try {
               const sub = await loadSubtitleFromPathDesktop(subtitlePath);
+              if (targetTrackId !== queueRef.current.currentItem()?.id) return;
               subtitleOwnerTrackIdRef.current = targetTrackId;
               setSubtitleTracks((prev) => [...prev.filter((s) => s.label !== sub.label), sub]);
               setActiveSubtitleId(sub.id);
@@ -648,11 +700,17 @@ export function App() {
   }, [activeTrack?.id, enqueueTracks, flashStatus]);
 
   const handleOpenFiles = useCallback(
-    async (playNew = true) => {
+    async (playNew = true, libraryOnly = false) => {
+      addToLibrary.current = libraryOnly;
       if (isTauriDesktop()) {
-        const picked = await pickLocalMediaFiles();
-        if (picked && picked.length > 0) {
-          enqueueTracks(picked, playNew);
+        try {
+          const picked = await pickLocalMediaFiles();
+          if (picked?.length) {
+            if (libraryOnly) setAddedFiles((prev) => [...prev, ...picked]);
+            else enqueueTracks(picked, playNew);
+          }
+        } catch (err) {
+          setError(err instanceof Error ? err.message : String(err));
         }
         return;
       }
@@ -668,10 +726,9 @@ export function App() {
         const res = await pickAndScanLocalFolder();
         if (res) {
           setFolderLabel(res.folderLabel);
+          setLibraryOpen(true);
           setFolderItems(res.items);
           updatePrefs({
-            showLeftPanel: true,
-            leftTab: 'browser',
             lastFolder: res.folderLabel,
           });
           setError(null);
@@ -731,14 +788,17 @@ export function App() {
   );
 
   const handleSelectTrack = useCallback(
-    (index: number, syncDesktop = true) => {
+    (index: number) => {
+      if (index === queueRef.current.current()) {
+        const el = mediaRef.current;
+        if (el?.paused) void el.play().catch(() => setError('Could not start playback.'));
+        return;
+      }
       const next = queueRef.current.clone();
       if (!next.select(index)) return;
       queueRef.current = next;
       setQueue(next);
-      if (syncDesktop) {
-        void syncQueueSelectDesktop(index);
-      }
+      void syncQueueSelectDesktop(index);
       const item = next.currentItem();
       if (item) flashStatus(`Playing ${item.name}`);
       setError(null);
@@ -746,58 +806,59 @@ export function App() {
     [flashStatus],
   );
 
-  const handleNextTrack = useCallback(() => {
-    const nextIdx = queueRef.current.nextIndex();
-    if (nextIdx === null) return;
-    const next = queueRef.current.clone();
-    next.select(nextIdx);
-    queueRef.current = next;
-    setQueue(next);
-    void syncQueueStepDesktop('next');
-    const item = next.currentItem();
-    if (item) flashStatus(`Playing ${item.name}`);
-  }, [flashStatus]);
+  const playLibraryItem = useCallback((item: MediaTrackItem) => {
+    const index = queueRef.current.items().findIndex((track) => track.mediaUrl === item.mediaUrl);
+    if (index >= 0) handleSelectTrack(index);
+    else if (!enqueueTracks([item], true)) return;
+    setLibraryOpen(false);
+  }, [enqueueTracks, handleSelectTrack]);
+
+  const advance = useCallback((ended: boolean) => {
+    const current = queueRef.current;
+    const items = current.items();
+    let index = ended ? current.finishedIndex() : current.nextIndex();
+    if (shuffle && items.length > 1 && !(ended && current.repeat() === 'one')) {
+      const active = current.currentItem()!.id;
+      const visited = new Set([...shuffled.current, active]);
+      let choices = items.filter((item) => !visited.has(item.id));
+      if (!choices.length && current.repeat() === 'all') {
+        shuffled.current = [];
+        choices = items.filter((item) => item.id !== active);
+      }
+      if (choices.length) {
+        shuffled.current.push(active);
+        index = items.indexOf(choices[Math.floor(Math.random() * choices.length)]);
+      } else index = null;
+    }
+    if (index === null) {
+      if (ended) { setPlaying(false); flashStatus('Finished'); }
+    } else if (index === current.current() && mediaRef.current) {
+      mediaRef.current.currentTime = 0;
+      void mediaRef.current.play().catch(() => setError('Could not restart playback.'));
+    } else handleSelectTrack(index);
+  }, [shuffle, handleSelectTrack, flashStatus]);
+
+  const handleNextTrack = useCallback(() => advance(false), [advance]);
 
   const handlePrevTrack = useCallback(() => {
-    const el = mediaRef.current;
-    if (el && el.currentTime > 3.0) {
-      handleSeekCommit(0);
-      return;
-    }
-    const prevIdx = queueRef.current.previousIndex();
-    if (prevIdx === null) {
-      if (el) el.currentTime = 0;
-      return;
-    }
-    const next = queueRef.current.clone();
-    next.select(prevIdx);
-    queueRef.current = next;
-    setQueue(next);
-    void syncQueueStepDesktop('prev');
-    const item = next.currentItem();
-    if (item) flashStatus(`Playing ${item.name}`);
-  }, [handleSeekCommit, flashStatus]);
-
-  const handleEnded = useCallback(() => {
-    void syncQueueStepDesktop('finished');
-    const curQ = queueRef.current;
-    const finishIdx = curQ.finishedIndex();
-    if (finishIdx !== null) {
-      if (finishIdx === curQ.current()) {
-        const el = mediaRef.current;
-        if (el) {
-          el.currentTime = 0;
-          void el.play().catch(() => {});
-          flashStatus(`Replaying ${activeTrack?.name ?? 'track'}`);
-        }
-      } else {
-        handleSelectTrack(finishIdx, false);
+    if (mediaRef.current && mediaRef.current.currentTime > 3) return handleSeekCommit(0);
+    const current = queueRef.current;
+    if (shuffle) {
+      while (shuffled.current.length) {
+        const id = shuffled.current.pop();
+        const index = current.items().findIndex((item) => item.id === id);
+        if (index >= 0) return handleSelectTrack(index);
       }
-    } else {
-      setPlaying(false);
-      flashStatus('Finished');
     }
-  }, [activeTrack?.name, handleSelectTrack, flashStatus]);
+    const index = current.previousIndex();
+    if (index === null) handleSeekCommit(0);
+    else handleSelectTrack(index);
+  }, [shuffle, handleSelectTrack, handleSeekCommit]);
+
+  const handleEnded = () => {
+    if (activeTrack) record(activeTrack, 0, duration, true);
+    advance(true);
+  };
 
   const handleToggleMute = useCallback(() => {
     updatePrefs({ muted: !prefs.muted });
@@ -838,10 +899,19 @@ export function App() {
   }, [updatePrefs]);
 
   const handleToggleFocus = useCallback(() => {
+    setLibraryOpen(false);
     const next = !focusViewRef.current;
     focusViewRef.current = next;
     setFocusView(next);
     void setDesktopFullscreen(next);
+  }, []);
+
+  useEffect(() => {
+    const onExit = () => {
+      if (!document.fullscreenElement && focusViewRef.current && !isTauriDesktop()) setFocusView(false);
+    };
+    document.addEventListener('fullscreenchange', onExit);
+    return () => document.removeEventListener('fullscreenchange', onExit);
   }, []);
 
   const handleLoadExternalSubtitle = useCallback(async () => {
@@ -852,7 +922,7 @@ export function App() {
     if (isTauriDesktop()) {
       try {
         const sub = await pickExternalSubtitleDesktop();
-        if (sub) {
+        if (sub && queueRef.current.currentItem()?.id === activeTrack.id) {
           subtitleOwnerTrackIdRef.current = activeTrack.id;
           setSubtitleTracks((prev) => [...prev.filter((s) => s.label !== sub.label), sub]);
           setActiveSubtitleId(sub.id);
@@ -880,6 +950,7 @@ export function App() {
           streamIndex,
           label,
         );
+        if (queueRef.current.currentItem()?.id !== activeTrack.id) return;
         subtitleOwnerTrackIdRef.current = activeTrack.id;
         setSubtitleTracks((prev) => [...prev.filter((s) => s.id !== loaded.id), loaded]);
         setActiveSubtitleId(loaded.id);
@@ -932,30 +1003,17 @@ export function App() {
         return;
       }
 
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'o') {
+      if (e.ctrlKey || e.metaKey) {
+        const key = e.key.toLowerCase();
+        if (!['o', 'b', 'n', 'k', 'i', 'q'].includes(key)) return;
         e.preventDefault();
-        void handleOpenFiles(true);
-        return;
-      }
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'b') {
-        e.preventDefault();
-        updatePrefs({
-          showLeftPanel: !(prefs.showLeftPanel && prefs.leftTab === 'browser'),
-          leftTab: 'browser',
-        });
-        return;
-      }
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'i') {
-        e.preventDefault();
-        updatePrefs({
-          showLeftPanel: !(prefs.showLeftPanel && prefs.leftTab === 'inspector'),
-          leftTab: 'inspector',
-        });
-        return;
-      }
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'q') {
-        e.preventDefault();
-        updatePrefs({ showQueuePanel: !prefs.showQueuePanel });
+        if (focusView && key !== 'o') handleToggleFocus();
+        if (key === 'o') void handleOpenFiles(true);
+        if (key === 'n') setModal('network');
+        if (key === 'k') setModal('commands');
+        if (key === 'b') openLibrary();
+        if (key === 'i') toggleInspector();
+        if (key === 'q') toggleQueue();
         return;
       }
       if (e.key === '?' || (e.key === '/' && e.shiftKey)) {
@@ -974,7 +1032,18 @@ export function App() {
         return;
       }
 
+      if (e.key === 'Escape') {
+        if (libraryOpen) setLibraryOpen(false);
+        else if (layout.showLeft) showStage();
+        else if (layout.showRight) toggleQueue();
+        return;
+      }
       if (!activeTrack) return;
+      if (e.shiftKey && e.key.toLowerCase() === 's') {
+        e.preventDefault();
+        void takeSnapshot();
+        return;
+      }
 
       if (e.key === ' ' || e.key.toLowerCase() === 'k') {
         if (e.key === ' ' && activeEl?.tagName === 'BUTTON') return;
@@ -1054,6 +1123,7 @@ export function App() {
     activeSubtitleId,
     subtitleTracks,
     handleOpenFiles,
+    takeSnapshot, toggleInspector, openLibrary, toggleQueue, showStage, libraryOpen, layout,
     updatePrefs,
     handleToggleFocus,
     handleTogglePlay,
@@ -1097,11 +1167,20 @@ export function App() {
   const resolvedWidth = probedInfo?.width ?? videoDimensions?.width;
   const resolvedHeight = probedInfo?.height ?? videoDimensions?.height;
 
+  const changeSubtitleOffset = (seconds: number) => {
+    setSubtitleOffset(Math.round(Math.min(5, Math.max(-5, seconds)) * 100) / 100);
+  };
+
+  const selectSubtitle = (id: string | null) => {
+    setSubtitlesEnabled(id !== null);
+    if (id !== null) setActiveSubtitleId(id);
+  };
+
   const adjustSubtitleOffset = useCallback(
     (delta: number, reset?: boolean) => {
       if (!activeSubtitle) return;
       setSubtitleOffset((cur) =>
-        reset ? 0 : Math.round(Math.min(5, Math.max(-5, cur + delta)) * 10) / 10,
+        reset ? 0 : Math.round(Math.min(5, Math.max(-5, cur + delta)) * 100) / 100,
       );
     },
     [activeSubtitle],
@@ -1111,6 +1190,10 @@ export function App() {
     const step = e.shiftKey ? 40 : 16;
     if (e.key === 'Home') {
       e.preventDefault();
+      if (side === 'left' && effectsTab) {
+        setEffectsWidth(406);
+        return;
+      }
       updatePrefs(
         side === 'left'
           ? { leftWidth: DEFAULT_PREFS.leftWidth }
@@ -1131,16 +1214,16 @@ export function App() {
       const otherUsed = layout.showRight ? layout.rightWidth + SPLITTER_WIDTH : 0;
       const maxAllowed = Math.min(
         MAX_DRAWER_WIDTH,
-        Math.max(MIN_LEFT_DRAWER, currentW - otherUsed - MIN_STAGE_WIDTH - SPLITTER_WIDTH),
+        Math.max(leftMin, currentW - RAIL_WIDTH - otherUsed - MIN_STAGE_WIDTH - SPLITTER_WIDTH),
       );
-      updatePrefs({
-        leftWidth: Math.min(maxAllowed, Math.max(MIN_LEFT_DRAWER, layout.leftWidth + delta)),
-      });
+      const newWidth = Math.min(maxAllowed, Math.max(leftMin, layout.leftWidth + delta));
+      if (effectsTab) setEffectsWidth(newWidth);
+      else updatePrefs({ leftWidth: newWidth });
     } else {
       const otherUsed = layout.showLeft ? layout.leftWidth + SPLITTER_WIDTH : 0;
       const maxAllowed = Math.min(
         MAX_DRAWER_WIDTH,
-        Math.max(MIN_RIGHT_DRAWER, currentW - otherUsed - MIN_STAGE_WIDTH - SPLITTER_WIDTH),
+        Math.max(MIN_RIGHT_DRAWER, currentW - RAIL_WIDTH - otherUsed - MIN_STAGE_WIDTH - SPLITTER_WIDTH),
       );
       updatePrefs({
         rightWidth: Math.min(maxAllowed, Math.max(MIN_RIGHT_DRAWER, layout.rightWidth + delta)),
@@ -1151,7 +1234,8 @@ export function App() {
   return (
     <div
       ref={appRootRef}
-      className="ms-app"
+      className={`ms-app${focusView ? ' ms-focus' : ''}${libraryVisible ? ' ms-browsing' : ''}`}
+      data-theme={dark ? 'dark' : 'light'}
       onDragOver={(e) => {
         if (e.dataTransfer?.types?.includes('Files')) {
           e.preventDefault();
@@ -1182,6 +1266,7 @@ export function App() {
           }
           try {
             const sub = await parseBrowserSubtitleFile(subtitleFile);
+            if (targetTrackId !== queueRef.current.currentItem()?.id) return;
             subtitleOwnerTrackIdRef.current = targetTrackId;
             setSubtitleTracks((prev) => [...prev.filter((s) => s.label !== sub.label), sub]);
             setActiveSubtitleId(sub.id);
@@ -1209,10 +1294,11 @@ export function App() {
           const files = e.target.files;
           if (files && files.length > 0) {
             const { mediaFiles } = filterSupportedBrowserFiles(files);
-            enqueueTracks(
-              mediaFiles.map(createTrackFromBrowserFile),
-              filePickerPlayNewRef.current,
-            );
+            const items = mediaFiles.map(createTrackFromBrowserFile);
+            if (addToLibrary.current) {
+              registerBlobTracks(items);
+              setAddedFiles((prev) => [...prev, ...items]);
+            } else enqueueTracks(items, filePickerPlayNewRef.current);
           }
           e.target.value = '';
         }}
@@ -1234,7 +1320,7 @@ export function App() {
             setFolderLabel(folderName);
             setFolderItems(nextFolderTracks);
             revokeUnusedBlobs(queue.items(), nextFolderTracks);
-            updatePrefs({ showLeftPanel: true, leftTab: 'browser' });
+            setLibraryOpen(true);
           }
           e.target.value = '';
         }}
@@ -1250,6 +1336,7 @@ export function App() {
           if (!file || !activeTrack) return;
           try {
             const sub = await parseBrowserSubtitleFile(file);
+            if (activeTrack.id !== queueRef.current.currentItem()?.id) return;
             subtitleOwnerTrackIdRef.current = activeTrack.id;
             setSubtitleTracks((prev) => [...prev.filter((s) => s.label !== sub.label), sub]);
             setActiveSubtitleId(sub.id);
@@ -1264,139 +1351,47 @@ export function App() {
         }}
       />
 
-      {/* Top Studio Header Bar (Single canonical rail switcher; zero duplicate Focus button) */}
       {!focusView && (
-        <header className="ms-topbar">
-          <div className="ms-topbar-left">
-            <div className="ms-brand">
-              <MediaStrikeBrandMark />
-              <span className="ms-brand-name">MediaStrike</span>
-            </div>
-
-            <div className="ms-divider-v" aria-hidden="true" />
-
-            <div className="ms-now-meta">
-              {activeTrack ? (
-                <>
-                  <span className="ms-now-title" title={activeTrack.path}>
-                    {activeTrack.name}
-                  </span>
-                  <div className="ms-tech-badges">
-                    <span className="ms-badge">
-                      <span className="ms-badge-dot" aria-hidden="true" />
-                      {probedInfo?.videoCodec ?? activeTrack.extension}
-                    </span>
-                    {!activeTrack.audioOnly && resolvedWidth && resolvedHeight && (
-                      <span className="ms-badge">
-                        {resolvedWidth}×{resolvedHeight}
-                        {probedInfo?.fps ? ` · ${probedInfo.fps} fps` : ''}
-                      </span>
-                    )}
-                    {activeSubtitle && (
-                      <span className="ms-badge ms-badge-accent">
-                        CC · {activeSubtitle.label}
-                      </span>
-                    )}
-                  </div>
-                </>
-              ) : (
-                <span className="ms-now-idle">Local video &amp; audio screening deck</span>
-              )}
-            </div>
-          </div>
-
-          <div className="ms-topbar-right">
-            <button
-              type="button"
-              className="ms-btn"
-              onClick={() => void handleOpenFiles(true)}
-              title="Open local media files (Ctrl+O)"
-            >
-              <IconFilePlus size={14} />
-              <span>Open files</span>
-            </button>
-
-            <div className="ms-divider-v" aria-hidden="true" />
-
-            <button
-              type="button"
-              className={`ms-btn ${layout.showLeft && prefs.leftTab === 'browser' ? 'ms-btn-active' : ''}`}
-              aria-pressed={layout.showLeft && prefs.leftTab === 'browser'}
-              onClick={() =>
-                updatePrefs({
-                  showLeftPanel: !(prefs.showLeftPanel && prefs.leftTab === 'browser'),
-                  leftTab: 'browser',
-                })
-              }
-              title="Toggle folder browser (Ctrl+B)"
-            >
-              <IconFolderOpen size={14} />
-              <span>Browser</span>
-            </button>
-
-            <button
-              type="button"
-              className={`ms-btn ${layout.showLeft && prefs.leftTab === 'inspector' ? 'ms-btn-active' : ''}`}
-              aria-pressed={layout.showLeft && prefs.leftTab === 'inspector'}
-              onClick={() =>
-                updatePrefs({
-                  showLeftPanel: !(prefs.showLeftPanel && prefs.leftTab === 'inspector'),
-                  leftTab: 'inspector',
-                })
-              }
-              title="Toggle stream inspector & marks (Ctrl+I)"
-            >
-              <IconInspector size={14} />
-              <span>Inspector</span>
-            </button>
-
-            <button
-              type="button"
-              className={`ms-btn ${layout.showRight ? 'ms-btn-active' : ''}`}
-              aria-pressed={layout.showRight}
-              onClick={() => updatePrefs({ showQueuePanel: !prefs.showQueuePanel })}
-              title="Toggle session queue (Ctrl+Q)"
-            >
-              <IconQueue size={14} />
-              <span>Queue</span>
-              <span className="ms-count-pill">{queue.items().length}</span>
-            </button>
-
-            <div className="ms-divider-v" aria-hidden="true" />
-
-            <button
-              type="button"
-              className="ms-btn ms-btn-ghost ms-icon-btn"
-              onClick={() => setShowShortcuts(true)}
-              title="Keyboard shortcuts (?)"
-              aria-label="Keyboard shortcuts"
-            >
-              <IconKeyboard size={15} />
-            </button>
-
-            <button
-              type="button"
-              className="ms-btn ms-btn-ghost ms-icon-btn"
-              onClick={() => setShowAbout(true)}
-              title="About MediaStrike"
-              aria-label="About MediaStrike"
-            >
-              <IconInfo size={15} />
-            </button>
-          </div>
-        </header>
+        <StudioChrome
+          modal={modal} onModal={setModal} shortcuts={showShortcuts} about={showAbout}
+          library={libraryOpen} inspector={layout.showLeft && inspector}
+          effects={layout.showLeft ? effectsTab : null}
+          dark={dark} onTheme={() => setDark(!dark)} resume={resume} onResume={setResume}
+          onStage={showStage} onLibrary={openLibrary} onEffects={toggleEffects} onInspector={toggleInspector}
+          onShortcuts={() => setShowShortcuts(true)} onAbout={() => setShowAbout(true)}
+          canCapture={Boolean(videoDimensions)} onSnapshot={takeSnapshot}
+          onOpen={() => void handleOpenFiles()} onFolder={() => void handleChooseFolder()}
+          onStream={async (url) => enqueueTracks([await createTrackFromPath(url)], true)}
+          recent={isTauriDesktop() ? recent : queue.items().slice(-12).reverse()}
+          onPlay={playLibraryItem}
+        />
       )}
 
-      {/* Main Resizable 3-Pane Studio Workspace */}
       <div className="ms-workspace">
+        <StudioNotices error={error} dragActive={dragActive} onDismissError={() => setError(null)} />
+        {libraryVisible && (
+          <MediaLibrary key={folderLabel} items={library} folderItems={folderItems}
+            folder={folderLabel} history={history} previews={previews} onPlay={playLibraryItem}
+            onAdd={() => void handleOpenFiles(false, true)} onOpenFolder={() => void handleChooseFolder()} />
+        )}
         {layout.showLeft && (
           <>
-            <LeftStudioPanel
+            {effectsTab ? <EffectsDrawer width={layout.leftWidth} tab={effectsTab}
+              onTab={setEffectsTab} onClose={showStage} eq={eq} onEQ={setEQ} audioUnavailable={audioUnavailable}
+              video={videoEffects} onVideo={setVideoEffects} onSnapshot={takeSnapshot}
+              canCapture={Boolean(videoDimensions)} hasMedia={Boolean(activeTrack)}
+              active={activeSubtitle} tracks={subtitleTracks} embedded={probedInfo?.embeddedSubtitles ?? []}
+              extracting={extractingSubtitle} onLoad={handleLoadExternalSubtitle}
+              onSelect={selectSubtitle} onExtract={handleSelectEmbeddedSubtitle}
+              offset={subtitleOffset} onOffset={changeSubtitleOffset}
+              fontSize={fontSize} onFont={setFontSize} opacity={opacity} onOpacity={setOpacity}
+              position={position} onSeek={handleSeekCommit}
+            /> : <LeftStudioPanel
               width={layout.leftWidth}
-              activeTab={prefs.leftTab}
-              folderLabel={folderLabel}
-              folderItems={folderItems}
-              recentFiles={prefs.recentFiles}
+              engine={engine}
+              onClose={showStage}
+              onSkip={handleSkip}
+              onFrame={() => handleFrameStep(1)}
               activeTrack={activeTrackWithSize}
               probedInfo={probedInfo}
               probingMedia={probingMedia}
@@ -1409,34 +1404,6 @@ export function App() {
               subtitleOffset={subtitleOffset}
               abLoop={abLoop}
               bookmarks={bookmarks}
-              onChooseFolder={() => void handleChooseFolder()}
-              onPlayFolderItem={(item) => {
-                const desktopSync = syncOpenOrSelectPathDesktop(item.path);
-                const existing = queueRef.current
-                  .items()
-                  .findIndex((q) => q.path === item.path && q.name === item.name);
-                if (existing >= 0) {
-                  handleSelectTrack(existing, false);
-                } else {
-                  enqueueTracks([item], true, false);
-                }
-                void desktopSync.then((snapshot) => hydrateSizesFromSnapshot(snapshot));
-              }}
-              onOpenRecentPath={async (path) => {
-                const snapshot = await syncOpenOrSelectPathDesktop(path);
-                const existing = queueRef.current
-                  .items()
-                  .findIndex((q) => q.path === path);
-                if (existing >= 0) {
-                  handleSelectTrack(existing, false);
-                  hydrateSizesFromSnapshot(snapshot);
-                  return;
-                }
-                const matchedSize =
-                  snapshot?.items.find((entry) => entry.path === path)?.sizeBytes ?? undefined;
-                const track = await createTrackFromPath(path, matchedSize);
-                enqueueTracks([track], true, false);
-              }}
               onAdjustSubtitleOffset={adjustSubtitleOffset}
               onSetLoopA={() => {
                 setAbLoop((cur) => updateAbLoopA(cur, mediaRef.current?.currentTime ?? position));
@@ -1455,13 +1422,13 @@ export function App() {
               onDeleteBookmark={(id) =>
                 setBookmarks((prev) => prev.filter((b) => b.id !== id))
               }
-            />
+            />}
             <div
               role="separator"
               tabIndex={0}
               aria-orientation="vertical"
               aria-label="Resize left studio drawer"
-              aria-valuemin={MIN_LEFT_DRAWER}
+              aria-valuemin={leftMin}
               aria-valuemax={MAX_DRAWER_WIDTH}
               aria-valuenow={layout.leftWidth}
               className={`ms-splitter ${resizingSide === 'left' ? 'ms-splitter-dragging' : ''}`}
@@ -1473,6 +1440,9 @@ export function App() {
 
         <ScreeningStage
           mediaRef={mediaRef}
+          eq={eq} effects={videoEffects} fontSize={fontSize} opacity={opacity}
+          onAudioUnavailable={setAudioUnavailable} onStreamError={setError}
+          onDurationChange={(value) => setDuration(Number.isFinite(value) ? value : 0)}
           activeTrack={activeTrackWithSize}
           playing={playing}
           muted={prefs.muted}
@@ -1483,9 +1453,6 @@ export function App() {
               : videoDimensions
           }
           activeCues={activeCues}
-          error={error}
-          dragActive={dragActive}
-          onDismissError={() => setError(null)}
           onTogglePlay={handleTogglePlay}
           onToggleFocus={handleToggleFocus}
           onOpenFiles={() => void handleOpenFiles(true)}
@@ -1495,6 +1462,11 @@ export function App() {
             if (!el) return;
             if (Number.isFinite(el.duration) && el.duration > 0) {
               setDuration(el.duration);
+              const saved = activeTrack && resume && history.find((entry) => entry.key === watchKey(activeTrack));
+              if (saved && saved.position < el.duration && Math.abs(saved.duration - el.duration) < 1) {
+                el.currentTime = saved.position;
+                setPosition(saved.position);
+              }
             }
             if (el.videoWidth > 0 && el.videoHeight > 0) {
               setVideoDimensions({ width: el.videoWidth, height: el.videoHeight });
@@ -1511,6 +1483,7 @@ export function App() {
             if (!el) return;
             const cur = el.currentTime;
             const wrapTo = abLoopWrapTarget(abLoop, cur);
+            if (activeTrack && el.readyState >= 1) record(activeTrack, wrapTo ?? cur, el.duration, el.paused);
             if (wrapTo !== null) {
               el.currentTime = wrapTo;
               setPosition(wrapTo);
@@ -1551,6 +1524,10 @@ export function App() {
             <QueuePanel
               width={layout.rightWidth}
               items={queue.items()}
+              repeat={queue.repeat()} shuffle={shuffle} onRepeat={handleCycleRepeat}
+              onShuffle={() => { shuffled.current = []; setShuffle(!shuffle); }}
+              previews={previews} duration={duration} codec={probedInfo?.videoCodec ?? probedInfo?.audioCodec}
+              onClose={toggleQueue}
               currentIndex={queue.current()}
               onSelectTrack={handleSelectTrack}
               onAddFiles={() => void handleOpenFiles(false)}
@@ -1572,6 +1549,7 @@ export function App() {
               onClearQueue={() => {
                 const next = queueRef.current.clone();
                 next.clear();
+                shuffled.current = [];
                 queueRef.current = next;
                 setQueue(next);
                 void syncQueueClearDesktop();
@@ -1594,7 +1572,13 @@ export function App() {
         volume={prefs.volume}
         muted={prefs.muted}
         speed={prefs.speed}
-        repeat={queue.repeat()}
+        queueOpen={layout.showRight}
+        effectsOpen={layout.showLeft && (effectsTab === 'audio' || effectsTab === 'video')}
+        badge={[probedInfo?.videoCodec ?? probedInfo?.audioCodec ?? activeTrack?.extension,
+          resolvedHeight && `${resolvedHeight}p`].filter(Boolean).join(' · ')}
+        onStop={() => { mediaRef.current?.pause(); setAbLoop({ pointA: null, pointB: null }); handleSeekCommit(0); }}
+        onQueue={toggleQueue}
+        onEffects={() => toggleEffects('audio')}
         focusView={focusView}
         abLoop={abLoop}
         bookmarks={bookmarks}
@@ -1608,14 +1592,11 @@ export function App() {
         onTogglePlay={handleTogglePlay}
         onPrevTrack={handlePrevTrack}
         onNextTrack={handleNextTrack}
-        onSkip={handleSkip}
-        onFrameStep={() => handleFrameStep(1)}
         onSeekCommit={handleSeekCommit}
         onVolumeChange={handleVolumeChange}
         onToggleMute={handleToggleMute}
         onSelectSpeed={handleSelectSpeed}
         onCycleSpeed={handleCycleSpeed}
-        onCycleRepeat={handleCycleRepeat}
         onToggleFocus={handleToggleFocus}
         onSetLoopA={() => {
           setAbLoop((cur) => updateAbLoopA(cur, mediaRef.current?.currentTime ?? position));
@@ -1629,17 +1610,7 @@ export function App() {
           setAbLoop({ pointA: null, pointB: null });
           flashStatus('Cleared A–B loop');
         }}
-        onAddBookmark={handleAddBookmark}
-        onSelectSubtitle={(id) => {
-          if (id === null) {
-            setSubtitlesEnabled(false);
-            flashStatus('Captions off');
-          } else {
-            setActiveSubtitleId(id);
-            setSubtitlesEnabled(true);
-            flashStatus('Switched caption track');
-          }
-        }}
+        onSelectSubtitle={selectSubtitle}
         onSelectEmbeddedSubtitle={(idx, label) =>
           void handleSelectEmbeddedSubtitle(idx, label)
         }
@@ -1650,6 +1621,7 @@ export function App() {
       <ShortcutsModal open={showShortcuts} onClose={() => setShowShortcuts(false)} />
       <AboutModal
         open={showAbout}
+        engine={engine}
         configDir={configDir}
         onClose={() => setShowAbout(false)}
       />

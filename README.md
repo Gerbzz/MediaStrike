@@ -19,7 +19,7 @@
 </p>
 
 <p align="center">
-  <a href="https://gerbzz.github.io/MediaStrike/"><img src="docs/assets/mediastrike-workspace.png" width="100%" alt="MediaStrike 3-pane dark-studio workspace playing a 1080p clip with SRT captions, A–B loop range, and session queue" /></a>
+  <a href="https://gerbzz.github.io/MediaStrike/"><img src="docs/assets/mediastrike-workspace.png" width="100%" alt="MediaStrike playing The Last Lookout with a thumbnail playlist and timeline in dark mode" /></a>
 </p>
 
 ## Screen local clips cleanly
@@ -29,9 +29,10 @@
 </p>
 
 1. Download the [latest Windows ZIP](https://github.com/Gerbzz/MediaStrike/releases/latest) (`MediaStrike-windows-x64.zip`), extract it, and launch `MediaStrike.exe`.
-2. Open files (`Ctrl+O`), drop video or audio clips directly onto the stage, or browse a local folder (`Ctrl+B`) sorted `A–Z` or `Z–A`.
-3. Scrub with hover timecode preview, set **A–B loop** brackets (<kbd>[</kbd> / <kbd>]</kbd> / <kbd>\</kbd>), drop **timecode bookmarks** (<kbd>B</kbd>), step single frames (<kbd>.</kbd>), or press <kbd>F11</kbd> for distraction-free **Focus view**.
-4. Drop external `.srt` / `.vtt` files onto the stage or extract embedded MKV/MP4 subtitle tracks when `ffmpeg` is available, with real-time `±0.1s` sync offset controls.
+2. Open files (`Ctrl+O`), drop video or audio clips directly onto the stage, browse the media library (`Ctrl+B`), or open an HTTP(S) media URL (`Ctrl+N`).
+3. Hover over the timeline to preview a frame, save the current frame as a PNG (`Shift+S`), set **A–B loop** brackets (<kbd>[</kbd> / <kbd>]</kbd> / <kbd>\</kbd>), drop **timecode bookmarks** (<kbd>B</kbd>), step single frames (<kbd>.</kbd>), or press <kbd>F11</kbd> for distraction-free **Focus view**.
+4. Drop external `.srt` / `.vtt` files onto the stage or extract embedded MKV/MP4 subtitle tracks when `ffmpeg` is available, and use the Subtitles drawer to adjust sync in 50 ms steps.
+5. Open the command menu (`Ctrl+K`) for settings, recent files and studio tools. The effects drawer includes a ten-band equalizer, video filters and aspect controls.
 
 > Launch directly from PowerShell or Windows Explorer with arguments:
 > ```powershell
@@ -45,26 +46,26 @@
 <table>
   <tr>
     <td width="50%" valign="top">
-      <a href="docs/assets/mediastrike-inspector.png"><img src="docs/assets/mediastrike-inspector.png" width="100%" alt="MediaStrike Stream Inspector panel showing telemetry, caption sync offset, A–B loop bookmarks, and subtitle menu" /></a>
-      <br/><strong>Stream Inspector &amp; caption sync</strong><br/>
-      Inspect resolution, codec, and duration while adjusting <code>.srt</code> / <code>.vtt</code> sync offset (<code>±0.1s</code>), A–B loops, and bookmarks (<kbd>Ctrl+I</kbd>).
+      <a href="assets/screenshots/mediastrike-library-dark.png"><img src="assets/screenshots/mediastrike-library-dark.png" width="100%" alt="Media library showing five resumable films and a folder of thumbnails" /></a>
+      <br/><strong>Media library (<kbd>Ctrl+B</kbd>)</strong><br/>
+      Resume a film from Continue Watching or sort the folder by name, type, size or duration.
     </td>
     <td width="50%" valign="top">
-      <a href="docs/assets/mediastrike-focus-view.png"><img src="docs/assets/mediastrike-focus-view.png" width="100%" alt="MediaStrike Focus theater view hiding side rails for full-width captioned playback" /></a>
-      <br/><strong>Focus theater view (<kbd>F11</kbd>)</strong><br/>
-      Collapse both side drawers with <kbd>F11</kbd> or double-click for edge-to-edge playback with video-anchored captions and a compact transport bar.
+      <a href="assets/screenshots/mediastrike-focus-dark.png"><img src="assets/screenshots/mediastrike-focus-dark.png" width="100%" alt="Full-window film with floating playback controls" /></a>
+      <br/><strong>Focus view (<kbd>F11</kbd>)</strong><br/>
+      Double-click a video or press <kbd>F11</kbd> to hide the panels. Press <kbd>Esc</kbd> to restore them.
     </td>
   </tr>
   <tr>
     <td width="50%" valign="top">
-      <a href="docs/assets/mediastrike-audio-stage.png"><img src="docs/assets/mediastrike-audio-stage.png" width="100%" alt="MediaStrike audio screening stage with live 24-band audio spectrum and session queue" /></a>
-      <br/><strong>Audio screening stage</strong><br/>
-      Play <code>FLAC</code>, <code>WAV</code>, <code>MP3</code>, <code>M4A</code>, <code>AAC</code>, <code>OGG</code>, and <code>OPUS</code> tracks with a real Web Audio 24-band FFT spectrum display inside your mixed session queue.
+      <a href="assets/screenshots/mediastrike-eq-dark.png"><img src="assets/screenshots/mediastrike-eq-dark.png" width="100%" alt="Ten-band equalizer with the Cinema preset and preamp at minus six decibels" /></a>
+      <br/><strong>Studio effects</strong><br/>
+      Choose one of six EQ presets, adjust the picture or sync subtitles against a live cue list.
     </td>
     <td width="50%" valign="top">
-      <a href="docs/assets/mediastrike-shortcuts.png"><img src="docs/assets/mediastrike-shortcuts.png" width="100%" alt="MediaStrike Keyboard Shortcuts modal showing grouped studio hotkeys" /></a>
-      <br/><strong>Keyboard-first controls (<kbd>?</kbd>)</strong><br/>
-      Full <kbd>J</kbd>/<kbd>K</kbd>/<kbd>L</kbd> transport, single-frame advance (<kbd>.</kbd>), speed presets (<code>0.5×</code>–<code>2.0×</code>), and automatic hotkey suppression while filtering.
+      <a href="assets/screenshots/mediastrike-player-light.png"><img src="assets/screenshots/mediastrike-player-light.png" width="100%" alt="Light theme with a video playing beside an eight-item playlist" /></a>
+      <br/><strong>Light theme</strong><br/>
+      Switch themes in Settings or the top bar. The video background stays black in both themes.
     </td>
   </tr>
 </table>
@@ -79,7 +80,8 @@
 | Path | What it does |
 | --- | --- |
 | [`crates/mediastrike-core`](crates/mediastrike-core) | Pure-Rust (`edition = "2024"`) library: 1,000-item `MediaQueue` (`RepeatMode` Off / All / One), bounded `scan_media_folder` (10,000-entry guard), canonical path matching, `.srt`/`.vtt` parser & WebVTT converter, `ffprobe` stream metadata prober, CLI argument parser, and optional `--features gstreamer` `playbin3` backend. |
-| [`src-tauri`](src-tauri) | Tauri 2 native Windows host (`com.pwds.mediastrike`): 14 typed IPC commands, zero-copy `asset://` local streaming, hardware WebView2 D3D11VA/NVDEC decoding, atomic `%APPDATA%\MediaStrike\session.json` persistence, and embedded 7-size `MediaStrike-geometric.ico`. |
+| [`crates/vlc-rust`](crates/vlc-rust) | The desktop bridge links the Rust prelude for a FourCC sample and counts ported sources at build time. About and Inspector show both values. The full module tree is a default feature of the standalone crate. Playback uses the WebView media element. |
+| [`src-tauri`](src-tauri) | Tauri 2 native Windows host (`com.pwds.mediastrike`): 15 IPC commands, `asset://` local streaming, WebView2 playback, atomic `%APPDATA%\MediaStrike\session.json` persistence, and embedded 7-size `MediaStrike-geometric.ico`. |
 | [`ui`](ui) | React 19 + TypeScript 5.9 dark-studio frontend (`LeftStudioPanel`, `ScreeningStage`, `QueuePanel`, `TransportDeck`, `ScrubTimeline`, `StudioModals`) plus isomorphic `ui/core/playerCore.ts` & `bridge.ts`. |
 | [`tests`](tests) | Node TypeScript unit tests (`tests/player-core.test.ts`) covering queue invariants, subtitle parsing & sync offsets, A–B loop wrapping, shortcut suppression, WCAG AA contrast, and `strike-app.json` metadata contracts. |
 | [`tools`](tools) & [`assets/branding`](assets/branding) | Original clean-room Strike geometric vector identity (`assets/branding/MediaStrike-geometric.svg`), PWDS publisher marks, and `verify_geometric_identity.py` PE icon resource verifier. |
@@ -96,6 +98,9 @@ Prerequisites: **Node.js 22+** and **Rust 1.85+ (edition 2024)** on Windows 10/1
 npm.cmd install
 npm.cmd test
 npm.cmd run build
+# Requires FFmpeg and Chromium, Chrome or Edge
+npm.cmd run test:e2e
+node tools/capture-screenshots.mjs
 
 # Run pure-Rust core tests
 cargo test --locked -p mediastrike-core

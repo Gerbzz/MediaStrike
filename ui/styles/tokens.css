@@ -37,101 +37,50 @@
 
 :root {
   color-scheme: dark;
-
-  /* PWDS Strike 2026 Dark-Studio Screening Palette */
-  --ms-stage-void: #07080c;
+  --ms-stage-void: #000000;
   --ms-video-matte: #000000;
-  --ms-bg-base: #0f1117;
-  --ms-bg-chrome: #141720;
-  --ms-bg-focus-deck: #12151d;
-  --ms-bg-panel: #181c26;
-  --ms-bg-popover: #1b202c;
-  --ms-bg-tooltip: #0b0d13;
-  --ms-bg-elevated: #202532;
-  --ms-bg-hover: #293040;
-  --ms-bg-active: #323a4d;
-  --ms-bg-disabled: #12151d;
-
-  /* Crisp Architectural Hairlines (> 1.4:1 separation against chrome & panels) */
-  --ms-border-subtle: #262c3b;
-  --ms-border: #323a4c;
-  --ms-border-strong: #49536b;
-  --ms-border-disabled: #202634;
-
-  /* Official Strike Orange Accent & MediaStrike Geometric Cyan */
+  --ms-bg-base: #121212;
+  --ms-bg-chrome: #121212;
+  --ms-bg-panel: #181818;
+  --ms-bg-elevated: #242424;
+  --ms-bg-hover: #282828;
+  --ms-bg-active: #333333;
+  --ms-bg-disabled: #121212;
+  --ms-border-subtle: #2a2a2a;
+  --ms-border: #333333;
+  --ms-border-strong: #4a4a4a;
+  --ms-text-primary: #ffffff;
+  --ms-text-secondary: #b3b3b3;
+  --ms-text-muted: #9a9a9a;
+  --ms-text-disabled: #696969;
   --ms-accent: #f97316;
   --ms-accent-hover: #fb923c;
   --ms-accent-pressed: #ea580c;
-  --ms-on-accent: #090b0f;
-  --ms-accent-soft: rgba(249, 115, 22, 0.14);
-  --ms-accent-soft-strong: rgba(249, 115, 22, 0.24);
-  --ms-accent-border: rgba(249, 115, 22, 0.46);
-
-  --ms-cyan: #38c3e0;
-  --ms-cyan-soft: rgba(56, 195, 224, 0.22);
-  --ms-blue: #2c6bcd;
-
-  /* Accessible Contrast Text Hierarchy (WCAG AA/AAA on #0f1117, #141720, #181c26, #202532) */
-  --ms-text-primary: #f4f6fa;
-  --ms-text-bright: #ffffff;
-  --ms-text-secondary: #a8b1c4;
-  --ms-text-muted: #9099ae;
-  --ms-text-disabled: #5d677d;
-
-  /* Semantic Status & Overlays */
-  --ms-danger: #ef4444;
-  --ms-danger-text: #fecaca;
-  --ms-danger-icon: #fca5a5;
-  --ms-danger-bg: rgba(239, 68, 68, 0.15);
-  --ms-danger-surface: #261217;
-  --ms-danger-border: rgba(239, 68, 68, 0.56);
-  --ms-warning: #f59e0b;
-  --ms-success: #22c55e;
-
-  --ms-subtitle-bg: rgba(7, 9, 14, 0.9);
-  --ms-subtitle-border: rgba(244, 246, 250, 0.16);
-  --ms-subtitle-text: #f8fafc;
-  --ms-backdrop-scrim: rgba(6, 8, 12, 0.78);
-  --ms-drop-scrim: rgba(12, 14, 20, 0.88);
-  --ms-buffered-fill: rgba(168, 177, 196, 0.28);
-  --ms-pill-idle-bg: rgba(244, 246, 250, 0.09);
-
-  /* Browser Surfaces */
-  --ms-selection-bg: rgba(249, 115, 22, 0.32);
-  --ms-selection-fg: #f8fafc;
-
-  /* Neutral Offset Elevation Shadows (zero colored halos) */
-  --ms-shadow-sm: 0 2px 8px rgba(0, 0, 0, 0.48);
-  --ms-shadow-md: 0 10px 28px rgba(0, 0, 0, 0.58);
-  --ms-shadow-lg: 0 20px 52px rgba(0, 0, 0, 0.68);
-  --ms-shadow-control: 0 3px 10px rgba(0, 0, 0, 0.46);
-
-  /* Typography */
-  --ms-font-sans: 'Plus Jakarta Sans', 'Segoe UI Variable Text', 'Segoe UI', system-ui, -apple-system, sans-serif;
-  --ms-font-display: 'Plus Jakarta Sans', 'Segoe UI Variable Display', 'Segoe UI', system-ui, sans-serif;
-  --ms-font-mono: 'JetBrains Mono', 'Cascadia Mono', 'Consolas', ui-monospace, monospace;
-
-  /* 4/8px Spacing & Radius Rhythm */
-  --ms-space-1: 4px;
-  --ms-space-2: 8px;
-  --ms-space-3: 12px;
-  --ms-space-4: 16px;
-  --ms-space-5: 20px;
-  --ms-space-6: 24px;
-
-  --ms-radius-sm: 6px;
-  --ms-radius-md: 8px;
-  --ms-radius-lg: 12px;
-  --ms-radius-pill: 999px;
-
-  /* Motion Tokens (Exponential Ease-Out) */
-  --ms-fast: 110ms cubic-bezier(0.16, 1, 0.3, 1);
-  --ms-medium: 180ms cubic-bezier(0.16, 1, 0.3, 1);
+  --ms-on-accent: #000000;
+  --ms-shadow: 0 10px 32px rgb(0 0 0 / 40%);
+  --ms-font-sans: 'Plus Jakarta Sans', 'Segoe UI', system-ui, sans-serif;
+  --ms-font-mono: 'JetBrains Mono', 'Cascadia Mono', monospace;
 }
 
-@media (prefers-reduced-motion: reduce) {
-  :root {
-    --ms-fast: 0ms;
-    --ms-medium: 0ms;
-  }
+[data-theme="light"] {
+  color-scheme: light;
+  --ms-bg-base: #f6f6f6;
+  --ms-bg-chrome: #ffffff;
+  --ms-bg-panel: #fafafa;
+  --ms-bg-elevated: #eeeeee;
+  --ms-bg-hover: #e6e6e6;
+  --ms-bg-active: #dddddd;
+  --ms-bg-disabled: #fafafa;
+  --ms-border-subtle: #e6e6e6;
+  --ms-border: #d5d5d5;
+  --ms-border-strong: #adadad;
+  --ms-text-primary: #121212;
+  --ms-text-secondary: #484848;
+  --ms-text-muted: #595959;
+  --ms-text-disabled: #929292;
+  --ms-accent: #c2410c;
+  --ms-accent-hover: #9a3412;
+  --ms-accent-pressed: #7c2d12;
+  --ms-on-accent: #ffffff;
+  --ms-shadow: 0 10px 32px rgb(0 0 0 / 15%);
 }

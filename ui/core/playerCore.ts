@@ -27,6 +27,7 @@ export interface MediaTrackItem {
   mediaUrl: string;
   sizeBytes?: number;
   durationSecs?: number;
+  modified?: number;
 }
 
 export interface SubtitleCue {

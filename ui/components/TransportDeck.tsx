@@ -2,35 +2,28 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   STUDIO_SPEEDS,
   formatSpeedLabel,
-  formatTime,
   formatTimePrecise,
-  repeatModeLabel,
   type AbLoopRange,
   type MediaTrackItem,
-  type RepeatMode,
   type SubtitleSource,
   type TimeBookmark,
 } from '../core/playerCore';
 import type { ProbedMediaInfo } from '../core/bridge';
 import {
-  IconBookmark,
+  IconQueue, IconEffects, IconStop, ToolButton,
   IconCheck,
   IconFocus,
-  IconFrameStep,
   IconMinimize,
   IconNext,
   IconPause,
   IconPlay,
   IconPrev,
-  IconRepeat,
-  IconRepeatOne,
-  IconStepBack,
-  IconStepForward,
   IconSubtitles,
   IconVolumeHigh,
   IconVolumeLow,
   IconVolumeMuted,
 } from './Icons';
+import { clockLabel, isHls } from '../core/studioCore';
 import { ScrubTimeline } from './ScrubTimeline';
 
 interface TransportDeckProps {
@@ -42,7 +35,12 @@ interface TransportDeckProps {
   volume: number;
   muted: boolean;
   speed: number;
-  repeat: RepeatMode;
+  queueOpen: boolean;
+  effectsOpen: boolean;
+  badge: string;
+  onStop: () => void;
+  onQueue: () => void;
+  onEffects: () => void;
   focusView: boolean;
   abLoop: AbLoopRange;
   bookmarks: readonly TimeBookmark[];
@@ -56,19 +54,15 @@ interface TransportDeckProps {
   onTogglePlay: () => void;
   onPrevTrack: () => void;
   onNextTrack: () => void;
-  onSkip: (deltaSecs: number) => void;
-  onFrameStep: () => void;
   onSeekCommit: (seconds: number) => void;
   onVolumeChange: (vol: number) => void;
   onToggleMute: () => void;
   onSelectSpeed: (rate: number) => void;
   onCycleSpeed: () => void;
-  onCycleRepeat: () => void;
   onToggleFocus: () => void;
   onSetLoopA: () => void;
   onSetLoopB: () => void;
   onClearLoop: () => void;
-  onAddBookmark: () => void;
   onSelectSubtitle: (id: string | null) => void;
   onSelectEmbeddedSubtitle: (streamIndex: number, label: string) => void;
   onLoadExternalSubtitle: () => void;
@@ -84,7 +78,7 @@ export function TransportDeck({
   volume,
   muted,
   speed,
-  repeat,
+  queueOpen, effectsOpen, badge, onStop, onQueue, onEffects,
   focusView,
   abLoop,
   bookmarks,
@@ -98,19 +92,15 @@ export function TransportDeck({
   onTogglePlay,
   onPrevTrack,
   onNextTrack,
-  onSkip,
-  onFrameStep,
   onSeekCommit,
   onVolumeChange,
   onToggleMute,
   onSelectSpeed,
   onCycleSpeed,
-  onCycleRepeat,
   onToggleFocus,
   onSetLoopA,
   onSetLoopB,
   onClearLoop,
-  onAddBookmark,
   onSelectSubtitle,
   onSelectEmbeddedSubtitle,
   onLoadExternalSubtitle,
@@ -261,8 +251,8 @@ export function TransportDeck({
   const rightTimeLabel =
     duration > 0
       ? showRemaining
-        ? `−${formatTime(Math.max(0, duration - shownTime))}`
-        : formatTime(duration)
+        ? `−${clockLabel(Math.max(0, duration - shownTime))}`
+        : clockLabel(duration)
       : '--:--';
 
   const activeSub =
@@ -271,7 +261,7 @@ export function TransportDeck({
       : null;
 
   const formattedOffset =
-    subtitleOffset >= 0 ? `+${subtitleOffset.toFixed(1)}s` : `${subtitleOffset.toFixed(1)}s`;
+    subtitleOffset >= 0 ? `+${subtitleOffset.toFixed(2)}s` : `${subtitleOffset.toFixed(2)}s`;
 
   return (
     <footer
@@ -283,7 +273,8 @@ export function TransportDeck({
         position={position}
         duration={duration}
         bufferedEnd={bufferedEnd}
-        disabled={!hasMedia}
+        previewUrl={activeTrack && !activeTrack.audioOnly && !isHls(activeTrack.mediaUrl) ? activeTrack.mediaUrl : undefined}
+        disabled={!hasMedia || !duration}
         abLoop={abLoop}
         bookmarks={bookmarks}
         onSeekCommit={onSeekCommit}
@@ -291,148 +282,29 @@ export function TransportDeck({
       />
 
       <div className="ms-transport-row">
-        {/* Left Zone: Timecode + A-B Loop & Bookmark Quick Controls */}
         <div className="ms-transport-left">
-          <button
-            type="button"
-            className="ms-timecode-btn"
-            onClick={() => setShowRemaining((v) => !v)}
-            title="Click to toggle total vs remaining time"
-            aria-label={showRemaining ? 'Showing remaining time, click for total duration' : 'Showing total duration, click for remaining time'}
-          >
-            <span>{formatTimePrecise(shownTime)}</span>
+          <button className="ms-play-hero" disabled={!hasMedia} onClick={onTogglePlay}
+            title={playing ? 'Pause (Space / K)' : 'Play (Space / K)'} aria-label={playing ? 'Pause' : 'Play'}>
+            {playing ? <IconPause size={22} /> : <IconPlay size={22} />}
+          </button>
+          <ToolButton label="Previous track" tip="Previous track or restart (Alt+Left)" disabled={!hasMedia} onClick={onPrevTrack}><IconPrev size={18} /></ToolButton>
+          <ToolButton label="Next track" tip="Next track (Alt+Right)" disabled={!hasMedia} onClick={onNextTrack}><IconNext size={18} /></ToolButton>
+          <ToolButton label="Stop" disabled={!hasMedia} onClick={onStop}><IconStop /></ToolButton>
+          <button className="ms-timecode-btn" onClick={() => setShowRemaining((v) => !v)}
+            title="Toggle total or remaining time"
+            aria-label={showRemaining ? 'Show total duration' : 'Show remaining time'}>
+            <span>{clockLabel(shownTime)}</span>
             <span className="ms-timecode-sep">/</span>
             <span className="ms-timecode-total">{rightTimeLabel}</span>
           </button>
-
-          {!focusView && (
-            <>
-              <button
-                type="button"
-                className={`ms-btn ms-btn-compact ${abLoop.pointA !== null ? 'ms-btn-active' : ''}`}
-                disabled={!hasMedia}
-                onClick={
-                  abLoop.pointA !== null && abLoop.pointB !== null
-                    ? onClearLoop
-                    : abLoop.pointA === null
-                      ? onSetLoopA
-                      : onSetLoopB
-                }
-                title={
-                  abLoop.pointA === null
-                    ? 'Set A-B loop start ([)'
-                    : abLoop.pointB === null
-                      ? 'Set A-B loop end (])'
-                      : 'Clear A-B loop (\)'
-                }
-              >
-                {abLoop.pointA === null
-                  ? 'A–B'
-                  : abLoop.pointB === null
-                    ? `A ${formatTimePrecise(abLoop.pointA)}`
-                    : `${formatTimePrecise(abLoop.pointA)} – ${formatTimePrecise(abLoop.pointB)}`}
-              </button>
-
-              <button
-                type="button"
-                className="ms-btn ms-icon-btn"
-                style={{ width: 28, minWidth: 28, height: 28, minHeight: 28 }}
-                disabled={!hasMedia}
-                onClick={onAddBookmark}
-                title="Bookmark current timestamp (B)"
-                aria-label="Add timecode bookmark"
-              >
-                <IconBookmark size={13} />
-              </button>
-
-              <span className="ms-status-text" role="status" aria-live="polite" aria-atomic="true">
-                {statusText}
-              </span>
-            </>
-          )}
         </div>
-
-        {/* Center Zone: Precision Transport Cluster */}
         <div className="ms-transport-center">
-          <button
-            type="button"
-            className={`ms-btn ms-icon-btn ${repeat !== 'off' ? 'ms-btn-active' : ''}`}
-            onClick={onCycleRepeat}
-            title={`${repeatModeLabel(repeat)} (R)`}
-            aria-label={repeatModeLabel(repeat)}
-            aria-pressed={repeat !== 'off'}
-          >
-            {repeat === 'one' ? <IconRepeatOne size={15} /> : <IconRepeat size={15} />}
-          </button>
-
-          <button
-            type="button"
-            className="ms-btn ms-icon-btn"
-            disabled={!hasMedia}
-            onClick={onPrevTrack}
-            title="Previous track or restart (Alt+Left)"
-            aria-label="Previous track"
-          >
-            <IconPrev size={15} />
-          </button>
-
-          <button
-            type="button"
-            className="ms-btn ms-icon-btn"
-            disabled={!hasMedia}
-            onClick={() => onSkip(-5)}
-            title="Step back 5 seconds (Left / J)"
-            aria-label="Step back 5 seconds"
-          >
-            <IconStepBack size={16} />
-          </button>
-
-          <button
-            type="button"
-            className="ms-play-hero"
-            disabled={!hasMedia}
-            onClick={onTogglePlay}
-            title={playing ? 'Pause (Space / K)' : 'Play (Space / K)'}
-            aria-label={playing ? 'Pause' : 'Play'}
-          >
-            {playing ? <IconPause size={17} /> : <IconPlay size={17} />}
-          </button>
-
-          <button
-            type="button"
-            className="ms-btn ms-icon-btn"
-            disabled={!hasMedia}
-            onClick={() => onSkip(5)}
-            title="Step forward 5 seconds (Right / L)"
-            aria-label="Step forward 5 seconds"
-          >
-            <IconStepForward size={16} />
-          </button>
-
-          <button
-            type="button"
-            className="ms-btn ms-icon-btn"
-            disabled={!hasMedia}
-            onClick={onNextTrack}
-            title="Next track (Alt+Right)"
-            aria-label="Next track"
-          >
-            <IconNext size={15} />
-          </button>
-
-          <button
-            type="button"
-            className="ms-btn ms-icon-btn"
-            disabled={!hasMedia || activeTrack?.audioOnly}
-            onClick={onFrameStep}
-            title="Step forward 1 frame (. / , back)"
-            aria-label="Next frame"
-          >
-            <IconFrameStep size={15} />
-          </button>
+          {activeTrack && <>
+            <strong title={activeTrack.name}>{activeTrack.name}</strong>
+            <span className="ms-badge">{badge}</span>
+          </>}
+          <span className="ms-visually-hidden" role="status">{statusText}</span>
         </div>
-
-        {/* Right Zone: Volume, Speed, Captions, Canonical Focus Toggle */}
         <div className="ms-transport-right">
           <div className="ms-volume-cluster">
             <button
@@ -444,11 +316,11 @@ export function TransportDeck({
               aria-pressed={muted}
             >
               {muted || volume === 0 ? (
-                <IconVolumeMuted size={15} />
+                <IconVolumeMuted size={18} />
               ) : volume < 0.5 ? (
-                <IconVolumeLow size={15} />
+                <IconVolumeLow size={18} />
               ) : (
-                <IconVolumeHigh size={15} />
+                <IconVolumeHigh size={18} />
               )}
             </button>
             <input
@@ -485,6 +357,7 @@ export function TransportDeck({
                 onCycleSpeed();
               }}
               title="Playback speed (click for presets, right-click or S to cycle)"
+              aria-label="Playback speed"
               aria-haspopup="menu"
               aria-expanded={openMenu === 'speed'}
             >
@@ -525,7 +398,13 @@ export function TransportDeck({
             )}
           </div>
 
-          {/* Captions Popover Dialog (Fixed-width label + full Tab & Arrow keyboard navigation) */}
+          <ToolButton label="A–B loop" active={abLoop.pointA !== null} disabled={!hasMedia || !duration}
+            onClick={abLoop.pointB !== null ? onClearLoop : abLoop.pointA === null ? onSetLoopA : onSetLoopB}
+            tip={abLoop.pointA === null ? 'Set loop start ([)' : abLoop.pointB === null ? `Set loop end (]) · A ${formatTimePrecise(abLoop.pointA)}` :
+              `Clear loop · ${formatTimePrecise(abLoop.pointA)} – ${formatTimePrecise(abLoop.pointB)}`}>
+            {abLoop.pointA !== null && abLoop.pointB === null ? 'A–…' : 'A–B'}
+          </ToolButton>
+
           <div className="ms-popover-anchor">
             <button
               ref={subtitlesTriggerRef}
@@ -537,11 +416,12 @@ export function TransportDeck({
               }}
               onKeyDown={(e) => handleTriggerKeyDown('subtitles', e)}
               title={activeSub ? `Captions: ${activeSub.label} (C)` : 'Captions (C)'}
+              aria-label="Subtitles"
               aria-haspopup="dialog"
               aria-expanded={openMenu === 'subtitles'}
             >
-              <IconSubtitles size={15} />
-              <span>Captions</span>
+              <IconSubtitles size={18} />
+
               {activeSub && <span className="ms-caption-active-dot" aria-hidden="true" />}
             </button>
 
@@ -667,18 +547,14 @@ export function TransportDeck({
             )}
           </div>
 
-          <button
-            type="button"
-            className={`ms-btn ${focusView ? 'ms-btn-active' : 'ms-icon-btn'}`}
-            disabled={!hasMedia && !focusView}
-            onClick={onToggleFocus}
-            title={focusView ? 'Exit focus view (F11 / Esc)' : 'Focus theater view (F11)'}
-            aria-label={focusView ? 'Exit focus view' : 'Focus theater view'}
-            aria-pressed={focusView}
-          >
-            {focusView ? <IconMinimize size={15} /> : <IconFocus size={15} />}
-            {focusView && <span>Exit focus</span>}
-          </button>
+          {!focusView && <>
+            <ToolButton label="Audio EQ and video effects" active={effectsOpen} onClick={onEffects}><IconEffects size={18} /></ToolButton>
+            <ToolButton label="Toggle playlist" tip="Playlist (Ctrl+Q)" active={queueOpen} onClick={onQueue}><IconQueue size={19} /></ToolButton>
+          </>}
+          <ToolButton label={focusView ? 'Exit focus view' : 'Focus theater view'} disabled={!hasMedia && !focusView}
+            tip={focusView ? 'Exit focus view (F11 / Esc)' : 'Focus view (F11)'} onClick={onToggleFocus}>
+            {focusView ? <IconMinimize size={19} /> : <IconFocus size={19} />}
+          </ToolButton>
         </div>
       </div>
     </footer>

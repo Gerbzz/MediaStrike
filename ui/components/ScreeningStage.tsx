@@ -1,4 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { useAudioGraph, useHls } from '../core/media';
+import { aspectRatio, isHls, videoFilter, type Equalizer, type VideoEffects } from '../core/studioCore';
 import type { MediaTrackItem } from '../core/playerCore';
 import {
   IconAlert,
@@ -12,17 +14,21 @@ interface ScreeningStageProps {
   mediaRef: React.RefObject<HTMLVideoElement | null>;
   activeTrack: MediaTrackItem | null;
   playing: boolean;
+  effects: VideoEffects;
+  eq: Equalizer;
+  fontSize: number;
+  opacity: number;
+  onAudioUnavailable: (unavailable: boolean) => void;
+  onStreamError: (message: string) => void;
   muted: boolean;
   focusView: boolean;
   videoDimensions: { width: number; height: number } | null;
   activeCues: readonly string[];
-  error: string | null;
-  dragActive: boolean;
-  onDismissError: () => void;
   onTogglePlay: () => void;
   onToggleFocus: () => void;
   onOpenFiles: () => void;
   onBrowseFolder: () => void;
+  onDurationChange: (duration: number) => void;
   onLoadedMetadata: () => void;
   onTimeUpdate: () => void;
   onProgress: () => void;
@@ -34,41 +40,6 @@ interface ScreeningStageProps {
 const SUPPORTED_BADGES = ['MP4', 'WebM', 'MKV', 'MOV', 'FLAC', 'WAV', 'MP3', 'OPUS', 'SRT / VTT'];
 const SPECTRUM_BANDS = 24;
 const IDLE_BARS: number[] = Array.from({ length: SPECTRUM_BANDS }, () => 4);
-
-interface AudioAnalysisGraph {
-  ctx: AudioContext;
-  source: MediaElementAudioSourceNode;
-  analyser: AnalyserNode;
-  bins: Uint8Array<ArrayBuffer>;
-}
-
-const audioGraphCache = new WeakMap<HTMLMediaElement, AudioAnalysisGraph>();
-
-function getOrCreateAudioGraph(el: HTMLMediaElement): AudioAnalysisGraph | null {
-  const existing = audioGraphCache.get(el);
-  if (existing) return existing;
-
-  const AudioCtx =
-    window.AudioContext ||
-    (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-  if (!AudioCtx) return null;
-
-  try {
-    const ctx = new AudioCtx();
-    const source = ctx.createMediaElementSource(el);
-    const analyser = ctx.createAnalyser();
-    analyser.fftSize = 512;
-    analyser.smoothingTimeConstant = 0.78;
-    source.connect(analyser);
-    analyser.connect(ctx.destination);
-    const bins = new Uint8Array(new ArrayBuffer(analyser.frequencyBinCount));
-    const graph: AudioAnalysisGraph = { ctx, source, analyser, bins };
-    audioGraphCache.set(el, graph);
-    return graph;
-  } catch {
-    return null;
-  }
-}
 
 function sampleLogSpectrum(
   bins: Uint8Array,
@@ -114,18 +85,16 @@ export function ScreeningStage({
   mediaRef,
   activeTrack,
   playing,
+  effects, eq, fontSize, opacity, onAudioUnavailable, onStreamError,
   muted,
   focusView,
   videoDimensions,
   activeCues,
-  error,
-  dragActive,
-  onDismissError,
   onTogglePlay,
   onToggleFocus,
   onOpenFiles,
   onBrowseFolder,
-  onLoadedMetadata,
+  onLoadedMetadata, onDurationChange,
   onTimeUpdate,
   onProgress,
   onEnded,
@@ -138,7 +107,11 @@ export function ScreeningStage({
   const [audioBars, setAudioBars] = useState<number[]>(IDLE_BARS);
   const [spectrumEnergy, setSpectrumEnergy] = useState<number>(0);
   const [peakDb, setPeakDb] = useState<number | null>(null);
-  const [analyserAvailable, setAnalyserAvailable] = useState<boolean>(true);
+  const [directId, setDirectId] = useState<string | null>(null);
+  const direct = directId === activeTrack?.id;
+  const src = useHls(mediaRef, activeTrack, onStreamError);
+  const graph = useAudioGraph(mediaRef, activeTrack?.id, playing, eq, direct, onAudioUnavailable);
+  const analyserAvailable = !playing || Boolean(graph);
   const [wrapSize, setWrapSize] = useState<{ width: number; height: number } | null>(null);
 
   // Measure screening stage wrap so picture box hugs the rendered video frame exactly
@@ -164,16 +137,6 @@ export function ScreeningStage({
     return () => window.removeEventListener('resize', update);
   }, [activeTrack?.id, focusView]);
 
-  // Resume cached AudioContext if playback starts on any track routed through Web Audio
-  useEffect(() => {
-    const el = mediaRef.current;
-    if (!el || !playing) return;
-    const existing = audioGraphCache.get(el);
-    if (existing && existing.ctx.state === 'suspended') {
-      void existing.ctx.resume().catch(() => {});
-    }
-  }, [mediaRef, playing, activeTrack?.id]);
-
   // Real Web Audio AnalyserNode FFT sampling for audio-only screening stage
   useEffect(() => {
     const el = mediaRef.current;
@@ -191,19 +154,7 @@ export function ScreeningStage({
       return;
     }
 
-    const graph = getOrCreateAudioGraph(el);
-    if (!graph) {
-      setAnalyserAvailable(false);
-      setAudioBars(IDLE_BARS);
-      setSpectrumEnergy(0);
-      setPeakDb(null);
-      return;
-    }
-    setAnalyserAvailable(true);
-
-    if (graph.ctx.state === 'suspended') {
-      void graph.ctx.resume().catch(() => {});
-    }
+    if (!graph) return;
 
     const reducedMotion =
       typeof window.matchMedia === 'function' &&
@@ -239,7 +190,7 @@ export function ScreeningStage({
     return () => {
       window.cancelAnimationFrame(rafId);
     };
-  }, [activeTrack?.audioOnly, activeTrack?.id, mediaRef, playing, muted]);
+  }, [activeTrack?.audioOnly, activeTrack?.id, mediaRef, playing, muted, graph]);
 
   // Clear pending single-click play timer on unmount
   useEffect(() => {
@@ -262,13 +213,11 @@ export function ScreeningStage({
     wrapSize.width > 0 &&
     wrapSize.height > 0
   ) {
-    const scale = Math.min(
-      wrapSize.width / videoDimensions.width,
-      wrapSize.height / videoDimensions.height,
-    );
+    const ratio = effects.aspect === 'Fill' ? wrapSize.width / wrapSize.height
+      : aspectRatio(effects, videoDimensions.width, videoDimensions.height);
     pictureStyle = {
-      width: `${Math.max(1, Math.floor(videoDimensions.width * scale))}px`,
-      height: `${Math.max(1, Math.floor(videoDimensions.height * scale))}px`,
+      width: Math.min(wrapSize.width, wrapSize.height * ratio),
+      height: Math.min(wrapSize.height, wrapSize.width / ratio),
     };
   }
 
@@ -276,6 +225,7 @@ export function ScreeningStage({
     <main
       className={`ms-stage ${focusView ? 'ms-stage-focus' : ''}`}
       aria-label="Media screening stage"
+      style={{ '--caption-size': `${fontSize}px`, '--caption-bg': `rgb(0 0 0 / ${opacity}%)` } as React.CSSProperties}
       onDoubleClick={(e) => {
         if (clickTimerRef.current !== null) {
           window.clearTimeout(clickTimerRef.current);
@@ -291,31 +241,6 @@ export function ScreeningStage({
         if (activeTrack) onToggleFocus();
       }}
     >
-      {error && (
-        <div className="ms-error-banner" role="alert">
-          <IconAlert size={16} />
-          <span style={{ flex: 1 }}>{error}</span>
-          <button
-            type="button"
-            className="ms-mini-btn"
-            aria-label="Dismiss message"
-            onClick={onDismissError}
-          >
-            <IconClose size={14} />
-          </button>
-        </div>
-      )}
-
-      {dragActive && (
-        <div className="ms-drop-overlay">
-          <MediaStrikeBrandMark className="ms-empty-logo" />
-          <strong style={{ fontSize: 16 }}>Drop media or subtitle files to load</strong>
-          <span style={{ color: 'var(--ms-text-secondary)', fontSize: 12.5 }}>
-            Video and audio files join the session queue · .srt and .vtt attach to the current clip
-          </span>
-        </div>
-      )}
-
       {activeTrack ? (
         <div
           ref={frameWrapRef}
@@ -349,23 +274,31 @@ export function ScreeningStage({
             style={activeTrack.audioOnly ? { display: 'none' } : pictureStyle}
           >
             <video
+              key={activeTrack.id + (direct ? '-direct' : '')}
               ref={mediaRef}
-              src={activeTrack.mediaUrl}
-              crossOrigin="anonymous"
+              crossOrigin={direct ? undefined : 'anonymous'}
+              src={src}
               className="ms-video-el"
-              style={
-                activeTrack.audioOnly
-                  ? { display: 'none' }
-                  : pictureStyle
-                    ? { width: '100%', height: '100%' }
-                    : undefined
-              }
+              style={{
+                filter: videoFilter(effects),
+                transform: `scale(${effects.flipH ? -1 : 1}, ${effects.flipV ? -1 : 1}) scale(${1 + effects.crop / 100})`,
+              }}
               playsInline
               onLoadedMetadata={onLoadedMetadata}
               onTimeUpdate={onTimeUpdate}
               onProgress={onProgress}
               onEnded={onEnded}
-              onError={onMediaError}
+              onDurationChange={(e) => {
+                if (isHls(activeTrack.mediaUrl) && e.currentTarget.readyState >= 1) {
+                  onDurationChange(e.currentTarget.duration);
+                }
+              }}
+              onError={() => {
+                // A server may allow direct playback but deny Web Audio / canvas access.
+                if (!direct && /^https?:/i.test(activeTrack.path) && !isHls(activeTrack.path)) {
+                  setDirectId(activeTrack.id);
+                } else onMediaError();
+              }}
               onPlay={() => onPlayStateChange(true)}
               onPause={() => onPlayStateChange(false)}
             />
@@ -455,9 +388,7 @@ export function ScreeningStage({
           <MediaStrikeBrandMark className="ms-empty-logo" />
           <div style={{ display: 'flex', flexDirection: 'column', gap: 6, alignItems: 'center' }}>
             <h1 className="ms-empty-title">MediaStrike</h1>
-            <p className="ms-empty-desc">
-              Open local video or audio files, drop clips onto the stage, or browse a folder for back-to-back review.
-            </p>
+            <p className="ms-empty-desc">Drop a video or audio file here to start playing.</p>
           </div>
 
           <div className="ms-empty-actions">
@@ -508,5 +439,38 @@ export function ScreeningStage({
         </div>
       )}
     </main>
+  );
+}
+
+export function StudioNotices({ error, dragActive, onDismissError }: {
+  error: string | null; dragActive: boolean; onDismissError: () => void;
+}) {
+  return (
+    <>
+      {error && (
+        <div className="ms-error-banner" role="alert">
+          <IconAlert size={16} />
+          <span style={{ flex: 1 }}>{error}</span>
+          <button
+            type="button"
+            className="ms-mini-btn"
+            aria-label="Dismiss message"
+            onClick={onDismissError}
+          >
+            <IconClose size={14} />
+          </button>
+        </div>
+      )}
+
+      {dragActive && (
+        <div className="ms-drop-overlay">
+          <MediaStrikeBrandMark className="ms-empty-logo" />
+          <strong style={{ fontSize: 16 }}>Drop media or subtitle files to load</strong>
+          <span style={{ color: 'var(--ms-text-secondary)', fontSize: 12.5 }}>
+            Video and audio files join the session queue · .srt and .vtt attach to the current clip
+          </span>
+        </div>
+      )}
+    </>
   );
 }

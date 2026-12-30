@@ -26,6 +26,10 @@ import {
   validateRate,
   type MediaTrackItem,
 } from '../ui/core/playerCore.ts';
+import {
+  EQ_PRESETS, FREQUENCIES, ORIGINAL_VIDEO, applyPreset, aspectRatio, clockLabel, isHls,
+  readWatchHistory, saveWatchHistory, streamUrl, updateWatchHistory, videoFilter, watchKey,
+} from '../ui/core/studioCore.ts';
 import { computeVirtualSlice } from '../ui/core/useVirtualWindow.ts';
 
 function makeTrack(name: string): MediaTrackItem {
@@ -254,6 +258,10 @@ describe('PWDS Dark-Studio WCAG AA contrast & strike-app.json launcher contract'
     assert.ok(contrastRatio(textSecondary, bgPanel) >= 6.0);
     assert.ok(contrastRatio(textMuted, bgBase) >= 4.5);
     assert.ok(contrastRatio(textMuted, bgPanel) >= 4.5);
+    assert.ok(contrastRatio(textMuted, token('--ms-bg-elevated')) >= 4.5);
+    assert.equal(onAccent, '#000000');
+    assert.ok(contrastRatio(onAccent, accent) >= 7);
+    assert.ok(contrastRatio('#c2410c', '#fafafa') >= 4.5);
     const disabledContrast = contrastRatio(textDisabled, bgDisabled);
     assert.ok(
       disabledContrast >= 2.6 && disabledContrast <= 3.8,
@@ -281,5 +289,74 @@ describe('PWDS Dark-Studio WCAG AA contrast & strike-app.json launcher contract'
       fs.existsSync(path.join(repoRoot, String(meta.release_workflow))),
       'release-windows.yml must exist at path declared in strike-app.json',
     );
+  });
+});
+
+describe('Studio effects, history and network sources', () => {
+  it('offers six distinct ten-band curves with preamp headroom', () => {
+    assert.deepEqual(FREQUENCIES, [32, 64, 125, 250, 500, 1000, 2000, 4000, 8000, 16000]);
+    assert.deepEqual(Object.keys(EQ_PRESETS), ['Flat', 'Cinema', 'Bass Boost', 'Vocal Clarity', 'Acoustic', 'Late Night']);
+    for (const name of Object.keys(EQ_PRESETS) as (keyof typeof EQ_PRESETS)[]) {
+      const eq = applyPreset(name);
+      assert.equal(eq.enabled, true);
+      assert.equal(eq.gains.length, 10);
+      assert.ok(eq.gains.every((value) => Math.abs(value) <= 12 && value + eq.preamp <= 0));
+    }
+    assert.ok(applyPreset('Bass Boost').gains[0] > applyPreset('Flat').gains[0]);
+    assert.ok(applyPreset('Vocal Clarity').gains[6] > 0);
+  });
+
+  it('matches the CSS video pipeline, aspect overrides and padded clock', () => {
+    assert.equal(videoFilter(ORIGINAL_VIDEO), 'brightness(100%) contrast(100%) saturate(100%) hue-rotate(0deg)');
+    assert.equal(videoFilter({ ...ORIGINAL_VIDEO, brightness: 50, contrast: 150, saturation: 0, hue: -180 }),
+      'brightness(50%) contrast(150%) saturate(0%) hue-rotate(-180deg)');
+    assert.equal(aspectRatio(ORIGINAL_VIDEO, 720, 1280), 9 / 16);
+    assert.equal(aspectRatio({ ...ORIGINAL_VIDEO, aspect: '21:9' }, 720, 1280), 21 / 9);
+    assert.equal(clockLabel(165), '02:45');
+  });
+
+  it('round-trips Continue Watching, updates recency and drops completed items and corrupt records', () => {
+    const original = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+    let stored = '';
+    Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: {
+      getItem: () => stored, setItem: (_: string, value: string) => { stored = value; },
+    } });
+    try {
+      const first = updateWatchHistory([], 'clip', 5, 25);
+      saveWatchHistory(updateWatchHistory(first, 'other', 2, 12));
+      const resumed = updateWatchHistory(readWatchHistory(), 'clip', 9, 25);
+      assert.deepEqual(resumed.map((entry) => entry.position), [9, 2]);
+      assert.equal(updateWatchHistory(resumed, 'clip', 25, 25).length, 1);
+      assert.equal(updateWatchHistory(resumed, 'clip', 0, 25).length, 1);
+      assert.equal(updateWatchHistory([], 'live', 2, Infinity).length, 0);
+      stored = '[null,{"key":"clip","position":"9","duration":25}]';
+      assert.deepEqual(readWatchHistory(), []);
+      stored = 'invalid';
+      assert.deepEqual(readWatchHistory(), []);
+    } finally {
+      if (original) Object.defineProperty(globalThis, 'localStorage', original);
+      else Reflect.deleteProperty(globalThis, 'localStorage');
+    }
+  });
+
+  it('uses durable browser file identities and excludes URL access tokens from history', () => {
+    const local = { ...makeTrack('movie.mp4'), mediaUrl: 'blob:1', modified: 10, sizeBytes: 1200 };
+    assert.equal(watchKey(local), watchKey({ ...local, mediaUrl: 'blob:2' }));
+    assert.notEqual(watchKey(local), watchKey({ ...local, modified: 11 }));
+    const url = 'https://video.test/clip.mp4?token=secret';
+    assert.equal(watchKey({ ...local, mediaUrl: url, path: url }), 'https://video.test/clip.mp4');
+  });
+
+  it('accepts only explicit HTTP(S) network stream URLs, including signed HLS playlists', () => {
+    for (const ext of ['mp4', 'webm', 'mp3', 'm3u8']) {
+      const url = 'https://media.test/video.' + ext + '?token=abc';
+      assert.equal(streamUrl('  ' + url + '  '), url);
+      assert.equal(isHls(url), ext === 'm3u8');
+    }
+    assert.equal(streamUrl('http://localhost:9000/live'), 'http://localhost:9000/live');
+    for (const bad of ['file:///movie', 'rtsp://stream', 'javascript:alert(1)', '//host', 'https:', 'http:///x',
+      'not a link', 'https://media site.test/file', 'http://user:pw@host/test', 'https://a:84444']) {
+      assert.equal(streamUrl(bad), null);
+    }
   });
 });
