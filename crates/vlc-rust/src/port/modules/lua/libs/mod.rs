@@ -1,3 +1,32 @@
 //! Auto-generated VLC pure-Rust module index.
 
 pub mod configuration_c;
+pub mod dialog_c;
+pub mod equalizer_c;
+pub mod errno_c;
+pub mod gettext_c;
+pub mod httpd_c;
+pub mod input_c;
+pub mod input_h;
+pub mod io_c;
+pub mod medialibrary_c;
+pub mod messages_c;
+pub mod misc_c;
+pub mod misc_h;
+pub mod net_c;
+pub mod objects_c;
+pub mod osd_c;
+pub mod playlist_c;
+pub mod rand_c;
+pub mod renderers_c;
+pub mod sd_c;
+pub mod stream_c;
+pub mod strings_c;
+pub mod tcp_c;
+pub mod variables_c;
+pub mod variables_h;
+pub mod video_c;
+pub mod vlm_c;
+pub mod volume_c;
+pub mod win_c;
+pub mod xml_c;

@@ -1,0 +1,35 @@
+//! Auto-generated VLC pure-Rust module index.
+
+pub mod autodel_c;
+pub mod bridge_c;
+pub mod chromaprint_c;
+pub mod chromaprint_data_h;
+pub mod chromecast;
+pub mod cycle_c;
+pub mod delay_c;
+pub mod display_c;
+pub mod dlna;
+pub mod dummy_c;
+pub mod duplicate_c;
+pub mod es_c;
+pub mod gather_c;
+pub mod hls;
+pub mod mosaic_bridge_c;
+pub mod record_c;
+pub mod renderer_common_cpp;
+pub mod renderer_common_hpp;
+pub mod rtcp_c;
+pub mod rtp_c;
+pub mod rtp_h;
+pub mod rtpfmt_c;
+pub mod rtsp_c;
+pub mod sdi;
+pub mod sdp_helper_c;
+pub mod sdp_helper_h;
+pub mod setid_c;
+pub mod smem_c;
+pub mod standard_c;
+pub mod stats_c;
+pub mod trace_c;
+pub mod transcode;
+pub mod udp_c;
