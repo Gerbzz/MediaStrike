@@ -1,6 +1,13 @@
 //! Auto-generated VLC pure-Rust module index.
 
 pub mod audio_library;
+pub mod favorites_library;
+pub mod history_library;
+pub mod home_library;
+pub mod media_source;
+pub mod playlist_library;
+pub mod search_library;
+pub mod video_library;
 pub mod vlcinputitem_h;
 pub mod vlcinputitem_m;
 pub mod vlcinputnode_h;

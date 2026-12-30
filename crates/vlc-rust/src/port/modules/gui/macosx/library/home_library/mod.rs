@@ -1,0 +1,36 @@
+//! Auto-generated VLC pure-Rust module index.
+
+pub mod vlclibraryhomebrowsecarouselview_h;
+pub mod vlclibraryhomebrowsecarouselview_m;
+pub mod vlclibraryhomebrowsecollectionviewitem_h;
+pub mod vlclibraryhomebrowsecollectionviewitem_m;
+pub mod vlclibraryhomeviewactionbuttoncell_h;
+pub mod vlclibraryhomeviewactionbuttoncell_m;
+pub mod vlclibraryhomeviewactionsview_h;
+pub mod vlclibraryhomeviewactionsview_m;
+pub mod vlclibraryhomeviewaudiocarouselcontainerview_h;
+pub mod vlclibraryhomeviewaudiocarouselcontainerview_m;
+pub mod vlclibraryhomeviewbasecarouselcontainerview_h;
+pub mod vlclibraryhomeviewbasecarouselcontainerview_m;
+pub mod vlclibraryhomeviewbrowsecarouselcontainerview_h;
+pub mod vlclibraryhomeviewbrowsecarouselcontainerview_m;
+pub mod vlclibraryhomeviewbrowsecarouselitemcell_h;
+pub mod vlclibraryhomeviewbrowsecarouselitemcell_m;
+pub mod vlclibraryhomeviewbrowsecarouselitemview_h;
+pub mod vlclibraryhomeviewbrowsecarouselitemview_m;
+pub mod vlclibraryhomeviewcontainerview_h;
+pub mod vlclibraryhomeviewcontroller_h;
+pub mod vlclibraryhomeviewcontroller_m;
+pub mod vlclibraryhomeviewmediacontainerviewdatasource_h;
+pub mod vlclibraryhomeviewmediacontainerviewdatasource_m;
+pub mod vlclibraryhomeviewrecentlyaddedcarouselcontainerview_h;
+pub mod vlclibraryhomeviewrecentlyaddedcarouselcontainerview_m;
+pub mod vlclibraryhomeviewsectionheaderview_h;
+pub mod vlclibraryhomeviewsectionheaderview_m;
+pub mod vlclibraryhomeviewstackviewcontroller_h;
+pub mod vlclibraryhomeviewstackviewcontroller_m;
+pub mod vlclibraryhomeviewvideocarouselcontainerview_h;
+pub mod vlclibraryhomeviewvideocarouselcontainerview_m;
+pub mod vlclibraryhomeviewvideocontainerview_h;
+pub mod vlclibraryhomeviewvideogridcontainerview_h;
+pub mod vlclibraryhomeviewvideogridcontainerview_m;
