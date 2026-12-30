@@ -8,3 +8,6 @@ pub mod os2;
 pub mod parser;
 pub mod src;
 pub mod utils;
+pub mod vars;
+pub mod win32;
+pub mod x11;
