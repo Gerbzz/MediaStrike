@@ -1,0 +1,30 @@
+//! Auto-generated VLC pure-Rust module index.
+
+pub mod chain_c;
+pub mod copy_c;
+pub mod copy_h;
+pub mod cvpx_c;
+pub mod d3d11_fmt_cpp;
+pub mod d3d11_fmt_h;
+pub mod d3d9_fmt_c;
+pub mod d3d9_fmt_h;
+pub mod dxgi_fmt_c;
+pub mod dxgi_fmt_h;
+pub mod grey_yuv_c;
+pub mod gst_mem_c;
+pub mod i420_nv12_c;
+pub mod i420_rgb16_c;
+pub mod i420_rgb16_x86_c;
+pub mod i420_rgb8_c;
+pub mod i420_rgb_c;
+pub mod i420_rgb_c_h;
+pub mod i420_rgb_h;
+pub mod i420_rgb_sse2_h;
+pub mod i422_i420_c;
+pub mod orient_c;
+pub mod orient_h;
+pub mod rv32_c;
+pub mod swscale_c;
+pub mod yuvp_c;
+pub mod yuy2_i420_c;
+pub mod yuy2_i422_c;
