@@ -1,0 +1,35 @@
+//! Auto-generated VLC pure-Rust module index.
+
+pub mod builtin_shaders_h;
+pub mod common_c;
+pub mod common_h;
+pub mod d3d11_quad_cpp;
+pub mod d3d11_quad_h;
+pub mod d3d11_scaler_cpp;
+pub mod d3d11_scaler_h;
+pub mod d3d11_shaders_cpp;
+pub mod d3d11_shaders_h;
+pub mod d3d11_swapchain_cpp;
+pub mod d3d11_swapchain_h;
+pub mod d3d11_tonemap_cpp;
+pub mod d3d11_tonemap_h;
+pub mod d3d_dynamic_shader_c;
+pub mod d3d_dynamic_shader_h;
+pub mod d3d_shaders_c;
+pub mod d3d_shaders_h;
+pub mod direct3d11_cpp;
+pub mod direct3d9_c;
+pub mod drawable_c;
+pub mod dxgi_swapchain_cpp;
+pub mod dxgi_swapchain_h;
+pub mod events_c;
+pub mod events_h;
+pub mod glwin32_c;
+pub mod inhibit_c;
+pub mod sensors_cpp;
+pub mod sensors_h;
+pub mod wgl_c;
+pub mod win32touch_c;
+pub mod win32touch_h;
+pub mod window_c;
+pub mod wingdi_c;

@@ -41,3 +41,6 @@ pub mod sampler_c;
 pub mod sampler_h;
 pub mod sampler_loader_c;
 pub mod sub_renderer_c;
+pub mod sub_renderer_h;
+pub mod vout_helper_c;
+pub mod vout_helper_h;
