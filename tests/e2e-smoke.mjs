@@ -645,6 +645,9 @@ async function runTests() {
       // Switch to Track 2 (interview-cut-02.mp4)
       await page.locator('aside[aria-label="Session queue"] button:has-text("interview-cut-02.mp4")').click();
       await page.waitForFunction(() => document.title === 'interview-cut-02.mp4 — MediaStrike');
+      await page.waitForFunction(() =>
+        (document.querySelector('aside[aria-label="Stream inspector and marks"]')?.textContent ?? '').includes('+0.00s'),
+      );
       const inspAfterSwitch = await page.locator('aside[aria-label="Stream inspector and marks"]').innerText();
       assert.ok(inspAfterSwitch.includes('+0.00s'), 'Subtitle offset must reset to +0.0s on track switch');
       assert.equal(
