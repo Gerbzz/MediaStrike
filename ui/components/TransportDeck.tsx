@@ -119,10 +119,8 @@ export function TransportDeck({
     const closing = openMenu;
     setOpenMenu(null);
     if (restoreFocus) {
-      window.requestAnimationFrame(() => {
-        if (closing === 'speed') speedTriggerRef.current?.focus();
-        if (closing === 'subtitles') subtitlesTriggerRef.current?.focus();
-      });
+      if (closing === 'speed') speedTriggerRef.current?.focus();
+      if (closing === 'subtitles') subtitlesTriggerRef.current?.focus();
     }
   }, [openMenu]);
 

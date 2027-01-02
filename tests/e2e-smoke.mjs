@@ -941,6 +941,7 @@ async function runTests() {
       const focusedRole = await page.evaluate(() => document.activeElement?.getAttribute('role'));
       assert.equal(focusedRole, 'menuitemradio', 'ArrowDown inside Speed menu should focus menuitemradio');
       await page.keyboard.press('Escape');
+      await page.waitForSelector('.ms-popover[role="menu"]', { state: 'detached' });
       assert.equal(await page.locator('.ms-popover[role="menu"]').count(), 0);
       const restoredToTrigger = await speedTrigger.evaluate((el) => document.activeElement === el);
       assert.equal(restoredToTrigger, true, 'Escape from menu must restore focus to trigger button');
